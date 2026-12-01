@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -24,61 +24,7 @@ import {
 } from '@/features/workout/services/workoutService';
 import { exerciseService } from '@/features/exercises/services/exerciseService';
 import type { ExerciseItem } from '@/features/exercises/types/exercise.types';
-
-const SPLIT_PRESETS: CustomSplitItem[] = [
-  {
-    id: 'push',
-    title: 'Push Hypertrophy',
-    subtitle: 'Chest, Anterior Delts & Triceps',
-    tag: 'UPPER PUSH',
-    estMinutes: '50 min',
-    defaultExercises: [
-      'Barbell Bench Press',
-      'Incline Dumbbell Press',
-      'Overhead Press',
-      'Triceps Pushdown',
-    ],
-  },
-  {
-    id: 'pull',
-    title: 'Pull Width & Thickness',
-    subtitle: 'Lats, Mid-Back & Biceps',
-    tag: 'UPPER PULL',
-    estMinutes: '50 min',
-    defaultExercises: [
-      'Pullups',
-      'Bent Over Barbell Row',
-      'Seated Cable Rows',
-      'Barbell Curl',
-    ],
-  },
-  {
-    id: 'legs',
-    title: 'Lower Body Foundation',
-    subtitle: 'Quads, Hamstrings, Glutes & Calves',
-    tag: 'LOWER',
-    estMinutes: '55 min',
-    defaultExercises: [
-      'Barbell Squat',
-      'Romanian Deadlift',
-      'Leg Press',
-      'Standing Calf Raises',
-    ],
-  },
-  {
-    id: 'core',
-    title: 'Core & Abdominal Conditioning',
-    subtitle: 'Rectus Abdominis, Obliques & Stability',
-    tag: 'CORE',
-    estMinutes: '30 min',
-    defaultExercises: [
-      'Hanging Leg Raise',
-      'Cable Crunch',
-      'Plank',
-      'Russian Twist',
-    ],
-  },
-];
+import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
 
 const TAG_OPTIONS = [
   'CUSTOM',
@@ -98,15 +44,22 @@ export default function WorkoutScreen() {
     calendarDays,
     selectedCalendarDay,
     selectDay,
+    syncCalendarWithHistory,
     startNewWorkout,
     browseExerciseList,
   } = useWorkoutHub();
 
   const [activeSession, setActiveSession] =
-    useState<LocalWorkoutSessionRow | null>(null);
+    useState<LocalWorkoutSessionRow | null>(() =>
+      workoutService.getActiveSession()
+    );
   const [recentSessions, setRecentSessions] = useState<any[]>([]);
-  const [allExercises, setAllExercises] = useState<ExerciseItem[]>([]);
+  const [allExercises, setAllExercises] = useState<ExerciseItem[]>(() =>
+    exerciseService.getCachedSync()
+  );
+  const exercisesLoadedRef = useRef(allExercises.length > 0);
   const [customSplits, setCustomSplits] = useState<CustomSplitItem[]>([]);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
 
   // Modal state for creating a new Training Split
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -118,36 +71,49 @@ export default function WorkoutScreen() {
   const [selectedExercises, setSelectedExercises] = useState<string[]>([]);
   const [isSavingSplit, setIsSavingSplit] = useState(false);
 
+  useEffect(() => {
+    const unsubscribe = workoutService.subscribeActiveSession((session) => {
+      setActiveSession(session);
+    });
+    return unsubscribe;
+  }, []);
+
   const loadWorkoutData = useCallback(async () => {
     try {
       const currentActive = workoutService.getActiveSession();
       setActiveSession(currentActive);
 
-      const [history, exercises, savedSplits] = await Promise.all([
-        workoutService.getWorkoutHistory(15),
-        exerciseService.getAll(),
-        workoutService.getCustomSplits(),
+      const historyPromise = workoutService.getWorkoutHistory(30);
+      const splitsPromise = workoutService.getCustomSplits();
+      const exercisesPromise = exercisesLoadedRef.current
+        ? Promise.resolve(null)
+        : exerciseService.getAll();
+
+      const [history, savedSplits, exercises] = await Promise.all([
+        historyPromise,
+        splitsPromise,
+        exercisesPromise,
       ]);
 
-      setRecentSessions(history || []);
+      const safeHistory = history || [];
+      setRecentSessions(safeHistory);
+      syncCalendarWithHistory(safeHistory);
       if (exercises && exercises.length > 0) {
+        exercisesLoadedRef.current = true;
         setAllExercises(exercises);
       }
       setCustomSplits(savedSplits || []);
     } catch {
       // ignore offline error
+    } finally {
+      setIsInitialLoading(false);
     }
-  }, []);
+  }, [syncCalendarWithHistory]);
 
   useFocusEffect(
     useCallback(() => {
       loadWorkoutData();
     }, [loadWorkoutData])
-  );
-
-  const combinedSplits = useMemo(
-    () => [...customSplits, ...SPLIT_PRESETS],
-    [customSplits]
   );
 
   const filteredModalExercises = useMemo(() => {
@@ -183,12 +149,16 @@ export default function WorkoutScreen() {
   const handleResumeSession = () => {
     if (!activeSession) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const savedExercises = workoutService.getActiveSessionExercises();
     router.push({
       pathname: '/workout-active',
       params: {
         resume: 'true',
         sessionId: activeSession.id,
         title: activeSession.title || 'Workout Session',
+        ...(savedExercises.length > 0
+          ? { exercises: JSON.stringify(savedExercises) }
+          : {}),
       },
     });
   };
@@ -306,7 +276,7 @@ export default function WorkoutScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: insets.bottom + 88 },
+          { paddingBottom: insets.bottom + (activeSession ? 136 : 96) },
         ]}>
         {/* 2. Weekly Calendar Strip */}
         <View style={styles.calendarStrip}>
@@ -419,7 +389,7 @@ export default function WorkoutScreen() {
           </View>
         </View>
 
-        {/* 4. Structured Split Templates + Custom Splits */}
+        {/* 4. Custom Training Splits */}
         <View style={styles.sectionBlock}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionLabelNoMargin}>TRAINING SPLITS</Text>
@@ -432,8 +402,28 @@ export default function WorkoutScreen() {
             </TouchableOpacity>
           </View>
 
+          {isInitialLoading && customSplits.length === 0 ? (
+            <SkeletonCard height={116}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <Skeleton width={74} height={20} borderRadius={6} />
+                <Skeleton width={48} height={14} />
+              </View>
+              <Skeleton width="58%" height={18} style={{ marginTop: 12 }} />
+              <Skeleton width="76%" height={13} style={{ marginTop: 6 }} />
+            </SkeletonCard>
+          ) : customSplits.length === 0 ? (
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={handleOpenCreateModal}
+              style={styles.emptyLogCard}>
+              <Text style={styles.emptyLogTitle}>No training splits yet</Text>
+              <Text style={styles.emptyLogSub}>
+                {'Tap "+ Add Split" above to build your own custom workout routine.'}
+              </Text>
+            </TouchableOpacity>
+          ) : (
           <View style={styles.splitList}>
-            {combinedSplits.map((split) => (
+            {customSplits.map((split) => (
               <TouchableOpacity
                 key={split.id}
                 activeOpacity={0.85}
@@ -510,6 +500,7 @@ export default function WorkoutScreen() {
               </TouchableOpacity>
             ))}
           </View>
+          )}
         </View>
 
         {/* 5. Recent Logged Sessions from Database */}
@@ -523,7 +514,28 @@ export default function WorkoutScreen() {
             </Text>
           </View>
 
-          {recentSessions.length === 0 ? (
+          {isInitialLoading && recentSessions.length === 0 ? (
+            <View style={{ gap: 10 }}>
+              <SkeletonCard height={68}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <View style={{ gap: 6, flex: 1 }}>
+                    <Skeleton width="52%" height={15} />
+                    <Skeleton width="34%" height={12} />
+                  </View>
+                  <Skeleton width={64} height={24} borderRadius={8} />
+                </View>
+              </SkeletonCard>
+              <SkeletonCard height={68}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <View style={{ gap: 6, flex: 1 }}>
+                    <Skeleton width="46%" height={15} />
+                    <Skeleton width="30%" height={12} />
+                  </View>
+                  <Skeleton width={64} height={24} borderRadius={8} />
+                </View>
+              </SkeletonCard>
+            </View>
+          ) : recentSessions.length === 0 ? (
             <View style={styles.emptyLogCard}>
               <Text style={styles.emptyLogTitle}>No completed sessions yet</Text>
               <Text style={styles.emptyLogSub}>

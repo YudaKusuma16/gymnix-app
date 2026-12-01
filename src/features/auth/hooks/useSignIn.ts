@@ -1,12 +1,23 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { Alert } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import * as Haptics from '@/utils/haptics';
 import { authService, formatAuthError } from '../services/authService';
 import { supabase } from '@/lib/supabase';
 
 export function useSignIn() {
   const router = useRouter();
+  const isFocusedRef = useRef(true);
+
+  useFocusEffect(
+    useCallback(() => {
+      isFocusedRef.current = true;
+      return () => {
+        isFocusedRef.current = false;
+      };
+    }, [])
+  );
+
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -17,6 +28,7 @@ export function useSignIn() {
   // Auto-navigate when authenticated via Google redirect or background exchange
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (!isFocusedRef.current) return;
       if (event === 'SIGNED_IN' && session?.user) {
         await authService.ensureProfileExists(session.user);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);

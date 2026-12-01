@@ -226,7 +226,6 @@ export const workoutService = {
     activeSessionAccumulatedSec = 0;
     activeSessionLastResumedMs = 0;
     activeSessionExercises = [];
-    notifyActiveSessionChanged(null);
     const db = getDatabase();
     if (db) {
       try {

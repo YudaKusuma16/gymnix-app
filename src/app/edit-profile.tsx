@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -88,9 +89,17 @@ export default function EditProfileScreen() {
     })();
   }, []);
 
-  const handlePickAvatar = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  const pickFromLibrary = async () => {
     try {
+      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert(
+          'Izin Galeri Diperlukan',
+          'Aktifkan izin akses galeri foto di pengaturan perangkat untuk memilih foto profil.'
+        );
+        return;
+      }
+
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
@@ -106,17 +115,67 @@ export default function EditProfileScreen() {
     }
   };
 
+  const captureFromCamera = async () => {
+    try {
+      const { status } = await ImagePicker.requestCameraPermissionsAsync();
+      if (status !== 'granted') {
+        Alert.alert(
+          'Izin Kamera Diperlukan',
+          'Aktifkan izin kamera di pengaturan perangkat untuk mengambil foto profil langsung.'
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        setAvatarUri(result.assets[0].uri);
+      }
+    } catch (e) {
+      console.error('[EditProfile] Error capturing camera photo:', e);
+      Alert.alert(
+        'Kamera Tidak Tersedia',
+        'Tidak dapat membuka kamera pada perangkat ini.'
+      );
+    }
+  };
+
+  const handlePickAvatar = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (Platform.OS === 'web') {
+      pickFromLibrary();
+      return;
+    }
+
+    Alert.alert('Foto Profil', 'Pilih sumber foto untuk profil kamu:', [
+      {
+        text: 'Ambil Foto (Kamera)',
+        onPress: captureFromCamera,
+      },
+      {
+        text: 'Pilih dari Galeri',
+        onPress: pickFromLibrary,
+      },
+      {
+        text: 'Batal',
+        style: 'cancel',
+      },
+    ]);
+  };
+
   const handleSave = async () => {
     setIsSaving(true);
     try {
       let finalAvatarPath: string | undefined = undefined;
 
-      // If user selected a local file, upload it to Supabase Storage 'avatars'
+      // If user selected a local file, upload it to Supabase Storage 'avatars' (with local fallback)
       if (avatarUri && !avatarUri.startsWith('http')) {
-        const publicUrl = await profileService.uploadProfileAvatar(avatarUri);
-        if (publicUrl) {
-          finalAvatarPath = publicUrl;
-        }
+        await profileService.uploadProfileAvatar(avatarUri);
       }
 
       await profileService.updateProfile({

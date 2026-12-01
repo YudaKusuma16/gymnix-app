@@ -36,7 +36,14 @@
           "imageWidth": 120
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Gymnix membutuhkan akses kamera untuk mengambil foto profil secara langsung.",
+          "photosPermission": "Gymnix membutuhkan akses galeri untuk memilih foto profil."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

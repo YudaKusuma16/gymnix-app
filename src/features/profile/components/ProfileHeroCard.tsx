@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
@@ -24,6 +24,11 @@ export const ProfileHeroCard = React.memo(function ProfileHeroCard({
 }: ProfileHeroCardProps) {
   const avatarUri = profile.avatarUrl;
   const isAuth = isAuthenticated ?? Boolean(profile.id);
+  const [imageError, setImageError] = useState(false);
+
+  useEffect(() => {
+    setImageError(false);
+  }, [avatarUri]);
 
   return (
     <View style={styles.cardContainer}>
@@ -41,11 +46,12 @@ export const ProfileHeroCard = React.memo(function ProfileHeroCard({
       <View style={styles.identityRow}>
         {/* Avatar Ring */}
         <View style={styles.avatarContainer}>
-          {avatarUri ? (
+          {avatarUri && !imageError ? (
             <Image
               source={{ uri: avatarUri }}
               style={styles.avatarImage}
               contentFit="cover"
+              onError={() => setImageError(true)}
             />
           ) : (
             <LinearGradient

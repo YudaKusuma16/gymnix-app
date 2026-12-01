@@ -1,7 +1,6 @@
 import { useRouter } from 'expo-router';
 import React from 'react';
 import {
-  ActivityIndicator,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -10,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
@@ -146,11 +146,33 @@ export default function GymsScreen() {
           })}
         </ScrollView>
 
-        {/* Loading Spinner */}
+        {/* Skeleton Loading */}
         {loading && !refreshing ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color="#BE3144" />
-            <Text style={styles.loadingText}>Locating nearby fitness centers...</Text>
+          <View style={{ gap: 14, marginTop: 8 }}>
+            <SkeletonCard height={240}>
+              <Skeleton width="100%" height={128} borderRadius={12} />
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 14 }}>
+                <Skeleton width="58%" height={18} />
+                <Skeleton width="18%" height={15} />
+              </View>
+              <Skeleton width="76%" height={13} style={{ marginTop: 8 }} />
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+                <Skeleton width={68} height={22} borderRadius={6} />
+                <Skeleton width={82} height={22} borderRadius={6} />
+              </View>
+            </SkeletonCard>
+
+            {[1, 2, 3].map((idx) => (
+              <SkeletonCard key={idx} height={88}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                  <Skeleton width={60} height={60} borderRadius={12} />
+                  <View style={{ flex: 1, gap: 8 }}>
+                    <Skeleton width="62%" height={16} />
+                    <Skeleton width="44%" height={12} />
+                  </View>
+                </View>
+              </SkeletonCard>
+            ))}
           </View>
         ) : filteredGyms.length === 0 ? (
           <View style={styles.emptyContainer}>

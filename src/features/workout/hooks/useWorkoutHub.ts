@@ -1,48 +1,56 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useRouter } from 'expo-router';
 import * as Haptics from '@/utils/haptics';
-import { workoutService } from '../services/workoutService';
 
 export interface CalendarDayItem {
   day: string;
   date: string;
+  isoDate: string;
   hasWorkout: boolean;
+}
+
+const DAYS_OF_WEEK = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+
+function buildInitialWeekDays(): CalendarDayItem[] {
+  const now = new Date();
+  const currentDayOfWeek = (now.getDay() + 6) % 7; // 0 = Mon, 6 = Sun
+  const monday = new Date(now);
+  monday.setDate(now.getDate() - currentDayOfWeek);
+
+  return DAYS_OF_WEEK.map((day, i) => {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    return {
+      day,
+      date: String(d.getDate()).padStart(2, '0'),
+      isoDate: d.toISOString().split('T')[0],
+      hasWorkout: false,
+    };
+  });
 }
 
 export function useWorkoutHub() {
   const router = useRouter();
-  const [calendarDays, setCalendarDays] = useState<CalendarDayItem[]>([]);
-  const [selectedCalendarDay, setSelectedCalendarDay] = useState(0);
+  const [calendarDays, setCalendarDays] = useState<CalendarDayItem[]>(() =>
+    buildInitialWeekDays()
+  );
+  const [selectedCalendarDay, setSelectedCalendarDay] = useState<number>(
+    () => (new Date().getDay() + 6) % 7
+  );
 
-  useEffect(() => {
-    (async () => {
-      // Calculate dynamic days of current week (Mon -> Sun)
-      const now = new Date();
-      const currentDayOfWeek = (now.getDay() + 6) % 7; // 0 = Mon, 6 = Sun
-      const monday = new Date(now);
-      monday.setDate(now.getDate() - currentDayOfWeek);
+  const syncCalendarWithHistory = useCallback((history: any[]) => {
+    const workoutDates = new Set(
+      (history || [])
+        .filter((h: any) => h?.started_at)
+        .map((h: any) => new Date(h.started_at).toISOString().split('T')[0])
+    );
 
-      const daysOfWeek = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
-      const history = await workoutService.getWorkoutHistory(50);
-      const workoutDates = new Set(
-        history.map((h: any) => new Date(h.started_at).toISOString().split('T')[0])
-      );
-
-      const days: CalendarDayItem[] = [];
-      for (let i = 0; i < 7; i++) {
-        const d = new Date(monday);
-        d.setDate(monday.getDate() + i);
-        const dateStr = d.toISOString().split('T')[0];
-        days.push({
-          day: daysOfWeek[i],
-          date: String(d.getDate()).padStart(2, '0'),
-          hasWorkout: workoutDates.has(dateStr),
-        });
-      }
-
-      setCalendarDays(days);
-      setSelectedCalendarDay(currentDayOfWeek);
-    })();
+    setCalendarDays((prev) =>
+      prev.map((item) => ({
+        ...item,
+        hasWorkout: workoutDates.has(item.isoDate),
+      }))
+    );
   }, []);
 
   const selectDay = (index: number) => {
@@ -64,6 +72,7 @@ export function useWorkoutHub() {
     calendarDays,
     selectedCalendarDay,
     selectDay,
+    syncCalendarWithHistory,
     startNewWorkout,
     browseExerciseList,
   };

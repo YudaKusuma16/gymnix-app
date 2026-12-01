@@ -1,11 +1,22 @@
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import * as Haptics from '@/utils/haptics';
 import { authService, formatAuthError } from '../services/authService';
 import { supabase } from '@/lib/supabase';
 
 export function useSignUp() {
   const router = useRouter();
+  const isFocusedRef = useRef(true);
+
+  useFocusEffect(
+    useCallback(() => {
+      isFocusedRef.current = true;
+      return () => {
+        isFocusedRef.current = false;
+      };
+    }, [])
+  );
+
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -19,6 +30,7 @@ export function useSignUp() {
   // Auto-navigate when authenticated via Google redirect
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (!isFocusedRef.current) return;
       if (event === 'SIGNED_IN' && session?.user && !isEmailSubmittingRef.current) {
         await authService.ensureProfileExists(session.user);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -80,6 +92,7 @@ export function useSignUp() {
         router.replace('/(onboarding)/gender');
       }
     } catch (err: any) {
+      isEmailSubmittingRef.current = false;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setErrorMessage(formatAuthError(err));
     } finally {
@@ -101,6 +114,7 @@ export function useSignUp() {
         router.replace('/(tabs)/home');
       }
     } catch (err: any) {
+      isEmailSubmittingRef.current = false;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setErrorMessage(formatAuthError(err));
     } finally {

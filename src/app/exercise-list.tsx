@@ -1,6 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   ScrollView,
   StyleSheet,
@@ -9,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -324,9 +324,18 @@ export default function ExerciseListScreen() {
 
       {/* 3. Main Exercise List View */}
       {loading ? (
-        <View className="flex-1 items-center justify-center gap-3">
-          <ActivityIndicator size="large" color="#BE3144" />
-          <Text className="text-[#71717A] text-xs font-medium">Loading Supabase catalog...</Text>
+        <View style={{ flex: 1, paddingHorizontal: 16, paddingTop: 12, gap: 10 }}>
+          {[1, 2, 3, 4, 5, 6].map((idx) => (
+            <SkeletonCard key={idx} height={76}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <Skeleton width={48} height={48} borderRadius={12} />
+                <View style={{ flex: 1, gap: 8 }}>
+                  <Skeleton width="64%" height={15} />
+                  <Skeleton width="42%" height={12} />
+                </View>
+              </View>
+            </SkeletonCard>
+          ))}
         </View>
       ) : (
         <FlatList

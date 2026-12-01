@@ -86,7 +86,7 @@ export default function RootLayout() {
     return null;
   }
 
-  const stackAnimation = Platform.OS === 'ios' ? 'slide_from_right' : 'default';
+  const stackAnimation = Platform.OS === 'ios' ? 'slide_from_right' : 'fade_from_bottom';
 
   return (
     <>

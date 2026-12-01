@@ -232,29 +232,34 @@ export function useActiveWorkout() {
     const exerciseKey = typeof keyOrIndex === 'string' ? keyOrIndex : 'primary';
     const idx = typeof keyOrIndex === 'number' ? keyOrIndex : (setIndex ?? 0);
 
-    setExerciseSets((prevMap) => {
-      const currentList = prevMap[exerciseKey] || createDefaultSets();
-      const nextList = [...currentList];
-      const targetState = !nextList[idx].completed;
-      nextList[idx] = { ...nextList[idx], completed: targetState };
+    const currentList = exerciseSets[exerciseKey] || createDefaultSets();
+    const targetItem = currentList[idx];
+    if (!targetItem) return;
 
-      // Persist to local SQLite + sync queue immediately (hybrid architecture)
+    const targetState = !targetItem.completed;
+    const nextList = [...currentList];
+    nextList[idx] = { ...targetItem, completed: targetState };
+
+    setExerciseSets((prevMap) => ({
+      ...prevMap,
+      [exerciseKey]: nextList,
+    }));
+
+    if (sessionId) {
       workoutService.saveSet({
-        setId: `${sessionId}_${exerciseKey}_set_${nextList[idx].setNumber}`,
+        setId: `${sessionId}_${exerciseKey}_set_${targetItem.setNumber}`,
         logId: `${sessionId}_log_${exerciseKey}`,
-        setNumber: nextList[idx].setNumber,
-        weightKg: parseFloat(nextList[idx].weight) || 0,
-        reps: parseInt(nextList[idx].reps, 10) || 0,
+        setNumber: targetItem.setNumber,
+        weightKg: parseFloat(targetItem.weight) || 0,
+        reps: parseInt(targetItem.reps, 10) || 0,
         completed: targetState,
       });
+    }
 
-      // If completing set, activate rest timer
-      if (targetState) {
-        setRestSeconds(90);
-        setIsRestActive(true);
-      }
-      return { ...prevMap, [exerciseKey]: nextList };
-    });
+    if (targetState) {
+      setRestSeconds(90);
+      setIsRestActive(true);
+    }
   };
 
   const updateSetWeight = (
@@ -266,12 +271,27 @@ export function useActiveWorkout() {
     const idx = typeof keyOrIndex === 'number' ? keyOrIndex : (weightOrIndex as number);
     const weight = typeof weightOrIndex === 'string' ? weightOrIndex : (maybeWeight ?? '');
 
-    setExerciseSets((prevMap) => {
-      const currentList = prevMap[exerciseKey] || createDefaultSets();
-      const nextList = [...currentList];
-      nextList[idx] = { ...nextList[idx], weight };
-      return { ...prevMap, [exerciseKey]: nextList };
-    });
+    const currentList = exerciseSets[exerciseKey] || createDefaultSets();
+    const targetItem = currentList[idx];
+    if (!targetItem) return;
+
+    const nextList = [...currentList];
+    nextList[idx] = { ...targetItem, weight };
+    setExerciseSets((prevMap) => ({
+      ...prevMap,
+      [exerciseKey]: nextList,
+    }));
+
+    if (sessionId) {
+      workoutService.saveSet({
+        setId: `${sessionId}_${exerciseKey}_set_${targetItem.setNumber}`,
+        logId: `${sessionId}_log_${exerciseKey}`,
+        setNumber: targetItem.setNumber,
+        weightKg: parseFloat(weight) || 0,
+        reps: parseInt(targetItem.reps, 10) || 0,
+        completed: targetItem.completed,
+      });
+    }
   };
 
   const updateSetReps = (
@@ -283,12 +303,27 @@ export function useActiveWorkout() {
     const idx = typeof keyOrIndex === 'number' ? keyOrIndex : (repsOrIndex as number);
     const reps = typeof repsOrIndex === 'string' ? repsOrIndex : (maybeReps ?? '');
 
-    setExerciseSets((prevMap) => {
-      const currentList = prevMap[exerciseKey] || createDefaultSets();
-      const nextList = [...currentList];
-      nextList[idx] = { ...nextList[idx], reps };
-      return { ...prevMap, [exerciseKey]: nextList };
-    });
+    const currentList = exerciseSets[exerciseKey] || createDefaultSets();
+    const targetItem = currentList[idx];
+    if (!targetItem) return;
+
+    const nextList = [...currentList];
+    nextList[idx] = { ...targetItem, reps };
+    setExerciseSets((prevMap) => ({
+      ...prevMap,
+      [exerciseKey]: nextList,
+    }));
+
+    if (sessionId) {
+      workoutService.saveSet({
+        setId: `${sessionId}_${exerciseKey}_set_${targetItem.setNumber}`,
+        logId: `${sessionId}_log_${exerciseKey}`,
+        setNumber: targetItem.setNumber,
+        weightKg: parseFloat(targetItem.weight) || 0,
+        reps: parseInt(reps, 10) || 0,
+        completed: targetItem.completed,
+      });
+    }
   };
 
   const addNewSet = (exerciseKey: string = 'primary') => {

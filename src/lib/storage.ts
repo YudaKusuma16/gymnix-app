@@ -3,6 +3,7 @@
  * Reference: arsitektur_full_fitness_tracking_expo_supabase.md (Section 7.6)
  */
 
+import { Platform } from 'react-native';
 import { supabase } from '@/lib/supabase';
 
 export type StorageBucket = 'avatars' | 'progress-photos' | 'user-attachments';
@@ -11,6 +12,28 @@ export interface UploadResult {
   path: string;
   url: string | null;
   error: Error | null;
+}
+
+async function readLocalUriAsArrayBuffer(uri: string): Promise<ArrayBuffer> {
+  if (Platform.OS === 'web') {
+    const response = await fetch(uri);
+    return await response.arrayBuffer();
+  }
+
+  return await new Promise<ArrayBuffer>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.onload = () => {
+      if (xhr.response) {
+        resolve(xhr.response as ArrayBuffer);
+      } else {
+        reject(new Error('Empty response reading local file'));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Failed to read local file URI'));
+    xhr.responseType = 'arraybuffer';
+    xhr.open('GET', uri, true);
+    xhr.send(null);
+  });
 }
 
 /**
@@ -26,14 +49,15 @@ export async function uploadFile(
   }
 ): Promise<UploadResult> {
   try {
-    // 1. Fetch local file URI into ArrayBuffer/Blob
-    const response = await fetch(localUri);
-    const arrayBuffer = await response.arrayBuffer();
-
     // Deduce content type from uri or fallback
     const contentType =
       options?.contentType ||
       (localUri.endsWith('.png') ? 'image/png' : 'image/jpeg');
+
+    const arrayBuffer = await readLocalUriAsArrayBuffer(localUri);
+    if (!arrayBuffer || arrayBuffer.byteLength === 0) {
+      return { path: '', url: null, error: new Error('Image file is empty (0 bytes)') };
+    }
 
     // 2. Upload to Supabase Storage
     const { data, error } = await supabase.storage.from(bucket).upload(path, arrayBuffer, {

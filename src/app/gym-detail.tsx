@@ -246,7 +246,7 @@ export default function GymDetailScreen() {
 
         {/* 3. Location Section */}
         <View style={styles.sectionContainer}>
-          <Text style={styles.sectionLabel}>LOCATION & VICINITY</Text>
+          <Text style={styles.sectionLabel}>LOCATION</Text>
 
           {/* Stylized Map View Card */}
           <TouchableOpacity

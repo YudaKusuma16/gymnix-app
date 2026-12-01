@@ -6,11 +6,35 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { supabase } from '@/lib/supabase';
-import { uploadAvatar, getPublicUrl } from '@/lib/storage';
+import { uploadAvatar, getPublicUrl, getSignedUrl } from '@/lib/storage';
 import { workoutService } from '@/features/workout/services/workoutService';
 import { AthleteProfile } from '../types/profile.types';
 
 const PROFILE_CACHE_KEY = 'gymnix_cached_athlete_profile_v1';
+const LOCAL_AVATAR_CACHE_KEY = 'gymnix_local_avatar_uri_v1';
+
+async function saveLocalAvatarUri(userId: string, uri: string): Promise<void> {
+  try {
+    const key = `${LOCAL_AVATAR_CACHE_KEY}_${userId}`;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      localStorage.setItem(key, uri);
+    } else {
+      await SecureStore.setItemAsync(key, uri);
+    }
+  } catch {}
+}
+
+async function readLocalAvatarUri(userId: string): Promise<string | null> {
+  try {
+    const key = `${LOCAL_AVATAR_CACHE_KEY}_${userId}`;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      return localStorage.getItem(key);
+    }
+    return await SecureStore.getItemAsync(key);
+  } catch {
+    return null;
+  }
+}
 
 let inMemoryAthleteName = '';
 let inMemoryAvatarUrl: string | null = null;
@@ -143,11 +167,16 @@ export const profileService = {
       }
 
       // Map Supabase snake_case row to AthleteProfile domain object
-      let avatarUrl = DEFAULT_PROFILE.avatarUrl;
-      if (data.avatar_path) {
-        avatarUrl = data.avatar_path.startsWith('http')
-          ? data.avatar_path
-          : getPublicUrl('avatars', data.avatar_path);
+      const localUri = await readLocalAvatarUri(user.id);
+      let avatarUrl = localUri || DEFAULT_PROFILE.avatarUrl;
+      if (!avatarUrl && data.avatar_path) {
+        if (data.avatar_path.startsWith('http')) {
+          avatarUrl = data.avatar_path;
+        } else {
+          // Support both private and public 'avatars' buckets
+          const signed = await getSignedUrl('avatars', data.avatar_path, 60 * 60 * 24);
+          avatarUrl = signed || getPublicUrl('avatars', data.avatar_path);
+        }
       }
 
       const displayName = data.display_name || user.user_metadata?.display_name || user.user_metadata?.full_name || 'User';
@@ -431,9 +460,20 @@ export const profileService = {
       const { data: { user } } = await supabase.auth.getUser();
       const userId = user?.id || 'guest_user';
 
+      // Always persist local camera/gallery URI immediately so profile displays it right away
+      await saveLocalAvatarUri(userId, imageUri);
+      inMemoryAvatarUrl = imageUri;
+
       const result = await uploadAvatar(userId, imageUri);
       if (!result) {
-        return null;
+        // Clear any stale broken remote avatar_path so localUri is used
+        if (user) {
+          await supabase
+            .from('profiles')
+            .update({ avatar_path: null, updated_at: new Date().toISOString() })
+            .eq('id', user.id);
+        }
+        return imageUri;
       }
 
       if (user) {
@@ -443,10 +483,13 @@ export const profileService = {
           .eq('id', user.id);
       }
 
-      return result.publicUrl;
+      const signed = await getSignedUrl('avatars', result.path, 60 * 60 * 24);
+      const resolvedUrl = signed || result.publicUrl;
+      inMemoryAvatarUrl = resolvedUrl;
+      return resolvedUrl;
     } catch (err) {
       console.error('[ProfileService] Failed to upload avatar:', err);
-      return null;
+      return imageUri;
     }
   },
 };

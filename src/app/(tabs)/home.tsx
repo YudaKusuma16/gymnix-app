@@ -15,11 +15,13 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
 
 export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [activeDayIdx, setActiveDayIdx] = useState<number>((new Date().getDay() + 6) % 7);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [dashboard, setDashboard] = useState<HomeDashboardData>(() => ({
     athleteName: profileService.getCachedAthleteName(),
     avatarUrl: profileService.getCachedAvatarUrl(),
@@ -70,6 +72,8 @@ export default function HomeScreen() {
       setDashboard(data);
     } catch (e) {
       console.warn('[HomeScreen] Could not load dashboard data:', e);
+    } finally {
+      setIsInitialLoading(false);
     }
   }, []);
 
@@ -140,6 +144,40 @@ export default function HomeScreen() {
         </View>
 
         {/* 2. Section: Today's Workout (Dynamic from Database) */}
+        {isInitialLoading ? (
+          <View style={{ gap: 18 }}>
+            <View style={styles.sectionContainer}>
+              <Skeleton width="42%" height={18} style={{ marginBottom: 12 }} />
+              <SkeletonCard height={190}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                  <Skeleton width="48%" height={18} />
+                  <Skeleton width="20%" height={14} />
+                </View>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 16 }}>
+                  <Skeleton width={110} height={30} borderRadius={8} />
+                  <Skeleton width={96} height={30} borderRadius={8} />
+                  <Skeleton width={104} height={30} borderRadius={8} />
+                </View>
+                <Skeleton width="100%" height={44} borderRadius={12} style={{ marginTop: 20 }} />
+              </SkeletonCard>
+            </View>
+
+            <View style={styles.sectionContainer}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
+                <Skeleton width="38%" height={18} />
+                <Skeleton width="32%" height={24} borderRadius={12} />
+              </View>
+              <SkeletonCard height={210}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                  <Skeleton width="28%" height={16} />
+                  <Skeleton width="34%" height={28} />
+                </View>
+                <Skeleton width="100%" height={120} borderRadius={12} style={{ marginTop: 18 }} />
+              </SkeletonCard>
+            </View>
+          </View>
+        ) : (
+          <>
         <View style={styles.sectionContainer}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>{"Today's Workout"}</Text>
@@ -282,6 +320,8 @@ export default function HomeScreen() {
             </View>
           </View>
         </View>
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
