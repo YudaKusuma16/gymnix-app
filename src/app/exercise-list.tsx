@@ -26,27 +26,28 @@ export default function ExerciseListScreen() {
 
   const [showMoreMenu, setShowMoreMenu] = useState(false);
 
-  // ViewModel hook
+  // ViewModel hook (with safe fallback if Metro lazy bundle is reconnecting)
+  const hookState = useExerciseList?.();
   const {
-    loading,
-    searchQuery,
-    setSearchQuery,
-    equipmentFilter,
-    setEquipmentFilter,
-    muscleFilter,
-    setMuscleFilter,
-    sortAsc,
-    toggleSort,
-    activeFilterPicker,
-    setActiveFilterPicker,
-    equipmentOptions,
-    muscleOptions,
-    filteredExercises,
-    resetFilters,
-    selectedIds,
-    toggleSelectExercise,
-    selectedCount,
-  } = useExerciseList();
+    loading = false,
+    searchQuery = '',
+    setSearchQuery = () => {},
+    equipmentFilter = 'All',
+    setEquipmentFilter = () => {},
+    muscleFilter = 'All',
+    setMuscleFilter = () => {},
+    sortAsc = true,
+    toggleSort = () => {},
+    activeFilterPicker = null,
+    setActiveFilterPicker = () => {},
+    equipmentOptions = ['All'],
+    muscleOptions = ['All'],
+    filteredExercises = [],
+    resetFilters = () => {},
+    selectedIds = [],
+    toggleSelectExercise = () => {},
+    selectedCount = 0,
+  } = hookState || {};
 
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 

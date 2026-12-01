@@ -3,10 +3,49 @@
  * Reference: arsitektur_full_fitness_tracking_expo_supabase.md (Section 3.2, 6.7, 6.8, 6.9, 10.2)
  */
 
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 import { getDatabase } from '@/lib/sqlite';
 import { supabase } from '@/lib/supabase';
 import { syncQueueService } from './syncQueueService';
 import { WorkoutSessionSummary } from '../types/workout.types';
+
+export interface CustomSplitItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  tag: string;
+  estMinutes: string;
+  defaultExercises: string[];
+  isCustom?: boolean;
+}
+
+const CUSTOM_SPLITS_CACHE_KEY = 'gymnix_custom_splits_v1';
+
+async function readLocalCustomSplits(): Promise<CustomSplitItem[]> {
+  try {
+    const raw =
+      Platform.OS === 'web' && typeof window !== 'undefined'
+        ? localStorage.getItem(CUSTOM_SPLITS_CACHE_KEY)
+        : await SecureStore.getItemAsync(CUSTOM_SPLITS_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+async function writeLocalCustomSplits(splits: CustomSplitItem[]): Promise<void> {
+  try {
+    const raw = JSON.stringify(splits);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      localStorage.setItem(CUSTOM_SPLITS_CACHE_KEY, raw);
+    } else {
+      await SecureStore.setItemAsync(CUSTOM_SPLITS_CACHE_KEY, raw);
+    }
+  } catch {}
+}
 
 export interface LocalWorkoutSessionRow {
   id: string;
@@ -22,6 +61,10 @@ export interface LocalWorkoutSessionRow {
 }
 
 let activeSessionInMemory: LocalWorkoutSessionRow | null = null;
+let activeSessionPaused = false;
+let activeSessionAccumulatedSec = 0;
+let activeSessionLastResumedMs = 0;
+let activeSessionExercises: string[] = [];
 
 type ActiveSessionListener = (session: LocalWorkoutSessionRow | null) => void;
 const activeSessionListeners = new Set<ActiveSessionListener>();
@@ -37,13 +80,92 @@ export const workoutService = {
       activeSessionListeners.delete(listener);
     };
   },
+
+  isSessionPaused(): boolean {
+    return activeSessionPaused;
+  },
+
+  getActiveSessionExercises(): string[] {
+    return activeSessionExercises;
+  },
+
+  setActiveSessionExercises(exercises: string[]) {
+    if (Array.isArray(exercises) && exercises.length > 0) {
+      activeSessionExercises = exercises;
+    }
+  },
+
+  getActiveSessionElapsedSeconds(): number {
+    const active = this.getActiveSession();
+    if (!active) return 0;
+
+    if (activeSessionLastResumedMs === 0) {
+      if (active.duration_seconds > 0) {
+        activeSessionAccumulatedSec = active.duration_seconds;
+      } else if (active.started_at) {
+        const startMs = new Date(active.started_at).getTime();
+        if (!Number.isNaN(startMs)) {
+          activeSessionAccumulatedSec = Math.max(
+            0,
+            Math.floor((Date.now() - startMs) / 1000)
+          );
+        }
+      }
+      activeSessionLastResumedMs = Date.now();
+    }
+
+    if (activeSessionPaused) {
+      return activeSessionAccumulatedSec;
+    }
+
+    const delta = Math.max(
+      0,
+      Math.floor((Date.now() - activeSessionLastResumedMs) / 1000)
+    );
+    return activeSessionAccumulatedSec + delta;
+  },
+
+  setSessionPaused(paused: boolean) {
+    const active = this.getActiveSession();
+    if (paused && !activeSessionPaused) {
+      activeSessionAccumulatedSec = this.getActiveSessionElapsedSeconds();
+      activeSessionPaused = true;
+      if (active) {
+        active.duration_seconds = activeSessionAccumulatedSec;
+        const db = getDatabase();
+        if (db) {
+          try {
+            db.runSync(
+              `UPDATE local_workout_sessions SET duration_seconds = ? WHERE id = ?`,
+              [activeSessionAccumulatedSec, active.id]
+            );
+          } catch {}
+        }
+      }
+    } else if (!paused && activeSessionPaused) {
+      activeSessionLastResumedMs = Date.now();
+      activeSessionPaused = false;
+    }
+    notifyActiveSessionChanged(active ? { ...active } : null);
+  },
+
   /**
    * Start a new active workout session (persisted locally in SQLite immediately)
    */
-  async startSession(title: string = 'Full Body Workout'): Promise<string> {
+  async startSession(
+    title: string = 'Full Body Workout',
+    exercises?: string[]
+  ): Promise<string> {
     const sessionId = `ws_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const now = new Date().toISOString();
     let userId = 'local_athlete';
+
+    activeSessionPaused = false;
+    activeSessionAccumulatedSec = 0;
+    activeSessionLastResumedMs = Date.now();
+    if (Array.isArray(exercises) && exercises.length > 0) {
+      activeSessionExercises = exercises;
+    }
 
     try {
       const { data: { user } } = await supabase.auth.getUser();
@@ -100,6 +222,10 @@ export const workoutService = {
    */
   async cancelSession(sessionId?: string): Promise<boolean> {
     activeSessionInMemory = null;
+    activeSessionPaused = false;
+    activeSessionAccumulatedSec = 0;
+    activeSessionLastResumedMs = 0;
+    activeSessionExercises = [];
     notifyActiveSessionChanged(null);
     const db = getDatabase();
     if (db) {
@@ -230,6 +356,10 @@ export const workoutService = {
     };
 
     activeSessionInMemory = null;
+    activeSessionPaused = false;
+    activeSessionAccumulatedSec = 0;
+    activeSessionLastResumedMs = 0;
+    activeSessionExercises = [];
     notifyActiveSessionChanged(null);
 
     // 1. Write to local SQLite
@@ -348,5 +478,145 @@ export const workoutService = {
     }
 
     return [];
+  },
+
+  /**
+   * Get custom training splits (merged from Supabase workout_plans & local storage)
+   */
+  async getCustomSplits(): Promise<CustomSplitItem[]> {
+    const localSplits = await readLocalCustomSplits();
+
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (user) {
+        const { data } = await supabase
+          .from('workout_plans')
+          .select('*')
+          .eq('user_id', user.id)
+          .eq('is_archived', false)
+          .order('created_at', { ascending: false });
+
+        if (data && data.length > 0) {
+          const remoteSplits: CustomSplitItem[] = data.map((row: any) => {
+            let meta: Partial<CustomSplitItem> = {};
+            if (row.description) {
+              try {
+                meta = JSON.parse(row.description);
+              } catch {
+                meta = { subtitle: row.description };
+              }
+            }
+            return {
+              id: row.id,
+              title: row.name,
+              subtitle: meta.subtitle || 'Custom Training Routine',
+              tag: meta.tag || 'CUSTOM',
+              estMinutes: meta.estMinutes || '45 min',
+              defaultExercises:
+                Array.isArray(meta.defaultExercises) &&
+                meta.defaultExercises.length > 0
+                  ? meta.defaultExercises
+                  : ['Bench Press', 'Barbell Squat', 'Pullups'],
+              isCustom: true,
+            };
+          });
+
+          const mergedMap = new Map<string, CustomSplitItem>();
+          for (const item of remoteSplits) mergedMap.set(item.id, item);
+          for (const item of localSplits) {
+            if (!mergedMap.has(item.id)) mergedMap.set(item.id, item);
+          }
+
+          const merged = Array.from(mergedMap.values());
+          await writeLocalCustomSplits(merged);
+          return merged;
+        }
+      }
+    } catch {
+      // offline fallback
+    }
+
+    return localSplits;
+  },
+
+  /**
+   * Create and save a new custom training split to local cache & Supabase workout_plans
+   */
+  async createCustomSplit(input: {
+    title: string;
+    subtitle: string;
+    tag: string;
+    estMinutes: string;
+    defaultExercises: string[];
+  }): Promise<CustomSplitItem> {
+    const newSplit: CustomSplitItem = {
+      id: `split_${Date.now()}`,
+      title: input.title.trim(),
+      subtitle: input.subtitle.trim() || 'Custom Training Split',
+      tag: input.tag || 'CUSTOM',
+      estMinutes: input.estMinutes || '45 min',
+      defaultExercises: input.defaultExercises,
+      isCustom: true,
+    };
+
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (user) {
+        const { data } = await supabase
+          .from('workout_plans')
+          .insert({
+            user_id: user.id,
+            name: newSplit.title,
+            description: JSON.stringify({
+              subtitle: newSplit.subtitle,
+              tag: newSplit.tag,
+              estMinutes: newSplit.estMinutes,
+              defaultExercises: newSplit.defaultExercises,
+            }),
+            is_archived: false,
+          })
+          .select('*')
+          .maybeSingle();
+
+        if (data?.id) {
+          newSplit.id = data.id;
+        }
+      }
+    } catch {
+      // keep local id
+    }
+
+    const existing = await readLocalCustomSplits();
+    const updated = [newSplit, ...existing];
+    await writeLocalCustomSplits(updated);
+    return newSplit;
+  },
+
+  /**
+   * Delete a custom training split
+   */
+  async deleteCustomSplit(id: string): Promise<void> {
+    const existing = await readLocalCustomSplits();
+    const updated = existing.filter((s) => s.id !== id);
+    await writeLocalCustomSplits(updated);
+
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (user && !id.startsWith('split_')) {
+        await supabase
+          .from('workout_plans')
+          .update({ is_archived: true })
+          .eq('id', id)
+          .eq('user_id', user.id);
+      }
+    } catch {
+      // ignore offline error
+    }
   },
 };

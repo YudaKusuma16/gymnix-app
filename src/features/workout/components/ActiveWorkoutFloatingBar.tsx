@@ -12,15 +12,11 @@ interface ActiveWorkoutFloatingBarProps {
   bottomOffset: number;
 }
 
-function formatElapsed(startedAt: string): string {
-  const startMs = new Date(startedAt).getTime();
-  const totalSeconds = Number.isNaN(startMs)
-    ? 0
-    : Math.max(0, Math.floor((Date.now() - startMs) / 1000));
-
-  const hrs = Math.floor(totalSeconds / 3600);
-  const mins = Math.floor((totalSeconds % 3600) / 60);
-  const secs = totalSeconds % 60;
+function formatSeconds(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
   const pad = (n: number) => String(n).padStart(2, '0');
 
   if (hrs > 0) {
@@ -41,40 +37,63 @@ export function ActiveWorkoutFloatingBar({
     useState<LocalWorkoutSessionRow | null>(() =>
       workoutService.getActiveSession()
     );
+  const [isPaused, setIsPaused] = useState<boolean>(() =>
+    workoutService.isSessionPaused()
+  );
   const [elapsedText, setElapsedText] = useState<string>(() =>
-    activeSession ? formatElapsed(activeSession.started_at) : '00:00'
+    formatSeconds(workoutService.getActiveSessionElapsedSeconds())
   );
 
   useEffect(() => {
     const unsubscribe = workoutService.subscribeActiveSession((session) => {
       setActiveSession(session);
+      setIsPaused(workoutService.isSessionPaused());
       if (session) {
-        setElapsedText(formatElapsed(session.started_at));
+        setElapsedText(
+          formatSeconds(workoutService.getActiveSessionElapsedSeconds())
+        );
       }
     });
     return unsubscribe;
   }, []);
 
   useEffect(() => {
-    if (!activeSession) return;
+    if (!activeSession || isPaused) return;
+
     const interval = setInterval(() => {
-      setElapsedText(formatElapsed(activeSession.started_at));
+      setElapsedText(
+        formatSeconds(workoutService.getActiveSessionElapsedSeconds())
+      );
     }, 1000);
     return () => clearInterval(interval);
-  }, [activeSession]);
+  }, [activeSession, isPaused]);
 
   if (!activeSession) return null;
 
   const handleResume = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const savedExercises = workoutService.getActiveSessionExercises();
     router.push({
       pathname: '/workout-active',
       params: {
         resume: 'true',
         sessionId: activeSession.id,
         title: activeSession.title || 'Workout Session',
+        ...(savedExercises.length > 0
+          ? { exercises: JSON.stringify(savedExercises) }
+          : {}),
       },
     });
+  };
+
+  const handleTogglePause = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const nextPaused = !isPaused;
+    workoutService.setSessionPaused(nextPaused);
+    setIsPaused(nextPaused);
+    setElapsedText(
+      formatSeconds(workoutService.getActiveSessionElapsedSeconds())
+    );
   };
 
   const handleDeletePress = () => {
@@ -106,27 +125,62 @@ export function ActiveWorkoutFloatingBar({
           style={styles.leftContent}
           accessibilityRole="button"
           accessibilityLabel="Resume active workout">
-          <View style={styles.liveDotOuter}>
-            <View style={styles.liveDotInner} />
+          <View
+            style={[
+              styles.liveDotOuter,
+              isPaused ? styles.pausedDotOuter : null,
+            ]}>
+            <View
+              style={[
+                styles.liveDotInner,
+                isPaused ? styles.pausedDotInner : null,
+              ]}
+            />
           </View>
 
           <View style={styles.textCol}>
-            <Text style={styles.timerText}>{elapsedText}</Text>
+            <View style={styles.timerRow}>
+              <Text style={styles.timerText}>{elapsedText}</Text>
+              {isPaused && (
+                <View style={styles.pausedBadge}>
+                  <Text style={styles.pausedBadgeText}>PAUSED</Text>
+                </View>
+              )}
+            </View>
             <Text style={styles.workoutNameText} numberOfLines={1}>
               {activeSession.title || 'Active Workout'}
             </Text>
           </View>
         </TouchableOpacity>
 
-        <TouchableOpacity
-          activeOpacity={0.75}
-          onPress={handleDeletePress}
-          style={styles.trashButton}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          accessibilityRole="button"
-          accessibilityLabel="Delete active workout">
-          <Ionicons name="trash-outline" size={18} color="#EF4444" />
-        </TouchableOpacity>
+        <View style={styles.actionsRow}>
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={handleTogglePause}
+            style={[
+              styles.playPauseButton,
+              isPaused ? styles.playButtonActive : styles.pauseButtonActive,
+            ]}
+            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel={isPaused ? 'Resume timer' : 'Pause timer'}>
+            <Ionicons
+              name={isPaused ? 'play' : 'pause'}
+              size={16}
+              color={isPaused ? '#10B981' : '#FBBF24'}
+            />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={handleDeletePress}
+            style={styles.trashButton}
+            hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Delete active workout">
+            <Ionicons name="trash-outline" size={17} color="#EF4444" />
+          </TouchableOpacity>
+        </View>
       </View>
     </View>
   );
@@ -161,31 +215,55 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingRight: 10,
   },
   liveDotOuter: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: 'rgba(190, 49, 68, 0.22)',
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: 'rgba(190, 49, 68, 0.2)',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  pausedDotOuter: {
+    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+  },
   liveDotInner: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
     backgroundColor: '#BE3144',
+  },
+  pausedDotInner: {
+    backgroundColor: '#F59E0B',
   },
   textCol: {
     flex: 1,
   },
+  timerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   timerText: {
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
+    fontSize: 16,
+    fontWeight: '900',
+    letterSpacing: -0.3,
     fontVariant: ['tabular-nums'],
-    letterSpacing: 0.3,
+  },
+  pausedBadge: {
+    backgroundColor: 'rgba(245, 158, 11, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 158, 11, 0.38)',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 5,
+  },
+  pausedBadgeText: {
+    color: '#FBBF24',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
   workoutNameText: {
     color: '#A1A1AA',
@@ -193,11 +271,33 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: 1,
   },
+  actionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginLeft: 8,
+  },
+  playPauseButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playButtonActive: {
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    borderColor: 'rgba(16, 185, 129, 0.35)',
+  },
+  pauseButtonActive: {
+    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+    borderColor: 'rgba(245, 158, 11, 0.35)',
+  },
   trashButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: 'rgba(239, 68, 68, 0.14)',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
     borderWidth: 1,
     borderColor: 'rgba(239, 68, 68, 0.28)',
     alignItems: 'center',

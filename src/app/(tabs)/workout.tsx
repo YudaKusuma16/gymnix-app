@@ -1,33 +1,31 @@
-import { exerciseService } from '@/features/exercises/services/exerciseService';
-import { useWorkoutHub } from '@/features/workout/hooks/useWorkoutHub';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
-  LocalWorkoutSessionRow,
-  workoutService,
-} from '@/features/workout/services/workoutService';
-import * as Haptics from '@/utils/haptics';
-import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
-import {
+  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import * as Haptics from '@/utils/haptics';
+import { useWorkoutHub } from '@/features/workout/hooks/useWorkoutHub';
+import {
+  CustomSplitItem,
+  LocalWorkoutSessionRow,
+  workoutService,
+} from '@/features/workout/services/workoutService';
+import { exerciseService } from '@/features/exercises/services/exerciseService';
+import type { ExerciseItem } from '@/features/exercises/types/exercise.types';
 
-interface SplitPreset {
-  id: string;
-  title: string;
-  subtitle: string;
-  tag: string;
-  estMinutes: string;
-  defaultExercises: string[];
-}
-
-const SPLIT_PRESETS: SplitPreset[] = [
+const SPLIT_PRESETS: CustomSplitItem[] = [
   {
     id: 'push',
     title: 'Push Hypertrophy',
@@ -82,6 +80,17 @@ const SPLIT_PRESETS: SplitPreset[] = [
   },
 ];
 
+const TAG_OPTIONS = [
+  'CUSTOM',
+  'UPPER PUSH',
+  'UPPER PULL',
+  'LOWER',
+  'FULL BODY',
+  'CORE',
+];
+
+const DURATION_OPTIONS = ['30 min', '45 min', '50 min', '60 min', '75 min'];
+
 export default function WorkoutScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -96,22 +105,35 @@ export default function WorkoutScreen() {
   const [activeSession, setActiveSession] =
     useState<LocalWorkoutSessionRow | null>(null);
   const [recentSessions, setRecentSessions] = useState<any[]>([]);
-  const [exerciseCount, setExerciseCount] = useState<number>(0);
+  const [allExercises, setAllExercises] = useState<ExerciseItem[]>([]);
+  const [customSplits, setCustomSplits] = useState<CustomSplitItem[]>([]);
+
+  // Modal state for creating a new Training Split
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newSubtitle, setNewSubtitle] = useState('');
+  const [newTag, setNewTag] = useState('CUSTOM');
+  const [newDuration, setNewDuration] = useState('45 min');
+  const [exerciseSearch, setExerciseSearch] = useState('');
+  const [selectedExercises, setSelectedExercises] = useState<string[]>([]);
+  const [isSavingSplit, setIsSavingSplit] = useState(false);
 
   const loadWorkoutData = useCallback(async () => {
     try {
       const currentActive = workoutService.getActiveSession();
       setActiveSession(currentActive);
 
-      const [history, exercises] = await Promise.all([
+      const [history, exercises, savedSplits] = await Promise.all([
         workoutService.getWorkoutHistory(15),
         exerciseService.getAll(),
+        workoutService.getCustomSplits(),
       ]);
 
       setRecentSessions(history || []);
       if (exercises && exercises.length > 0) {
-        setExerciseCount(exercises.length);
+        setAllExercises(exercises);
       }
+      setCustomSplits(savedSplits || []);
     } catch {
       // ignore offline error
     }
@@ -123,7 +145,55 @@ export default function WorkoutScreen() {
     }, [loadWorkoutData])
   );
 
-  const handleStartPreset = (preset: SplitPreset) => {
+  const combinedSplits = useMemo(
+    () => [...customSplits, ...SPLIT_PRESETS],
+    [customSplits]
+  );
+
+  const filteredModalExercises = useMemo(() => {
+    const q = exerciseSearch.trim().toLowerCase();
+    const source =
+      allExercises.length > 0
+        ? allExercises.map((e) => e.name)
+        : [
+            'Barbell Bench Press',
+            'Incline Dumbbell Press',
+            'Pullups',
+            'Bent Over Barbell Row',
+            'Seated Cable Rows',
+            'Barbell Squat',
+            'Romanian Deadlift',
+            'Leg Press',
+            'Overhead Press',
+            'Lateral Raises',
+            'Barbell Curl',
+            'Triceps Pushdown',
+            'Hanging Leg Raise',
+            'Cable Crunch',
+            'Plank',
+          ];
+
+    const uniqueNames = Array.from(new Set(source));
+    if (!q) return uniqueNames.slice(0, 30);
+    return uniqueNames
+      .filter((name) => name.toLowerCase().includes(q))
+      .slice(0, 30);
+  }, [allExercises, exerciseSearch]);
+
+  const handleResumeSession = () => {
+    if (!activeSession) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    router.push({
+      pathname: '/workout-active',
+      params: {
+        resume: 'true',
+        sessionId: activeSession.id,
+        title: activeSession.title || 'Workout Session',
+      },
+    });
+  };
+
+  const handleStartPreset = (preset: CustomSplitItem) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     router.push({
       pathname: '/workout-active',
@@ -132,6 +202,87 @@ export default function WorkoutScreen() {
         exercises: JSON.stringify(preset.defaultExercises),
       },
     });
+  };
+
+  const handleOpenCreateModal = () => {
+    Haptics.selectionAsync();
+    setNewTitle('');
+    setNewSubtitle('');
+    setNewTag('CUSTOM');
+    setNewDuration('45 min');
+    setExerciseSearch('');
+    setSelectedExercises([]);
+    setShowCreateModal(true);
+  };
+
+  const togglePickExercise = (name: string) => {
+    Haptics.selectionAsync();
+    setSelectedExercises((prev) =>
+      prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]
+    );
+  };
+
+  const handleAddCustomTypedExercise = () => {
+    const trimmed = exerciseSearch.trim();
+    if (!trimmed) return;
+    Haptics.selectionAsync();
+    if (!selectedExercises.includes(trimmed)) {
+      setSelectedExercises((prev) => [...prev, trimmed]);
+    }
+    setExerciseSearch('');
+  };
+
+  const handleSaveCustomSplit = async () => {
+    if (!newTitle.trim()) {
+      Alert.alert('Nama Split Kosong', 'Masukkan nama untuk Training Split kamu.');
+      return;
+    }
+    if (selectedExercises.length === 0) {
+      Alert.alert(
+        'Pilih Gerakan',
+        'Pilih minimal 1 gerakan latihan untuk dimasukkan ke dalam split ini.'
+      );
+      return;
+    }
+
+    setIsSavingSplit(true);
+    try {
+      const created = await workoutService.createCustomSplit({
+        title: newTitle.trim(),
+        subtitle:
+          newSubtitle.trim() || `${selectedExercises.length} Target Movements`,
+        tag: newTag,
+        estMinutes: newDuration,
+        defaultExercises: selectedExercises,
+      });
+
+      setCustomSplits((prev) => [created, ...prev]);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setShowCreateModal(false);
+    } catch {
+      Alert.alert('Gagal Menyimpan', 'Silakan coba lagi.');
+    } finally {
+      setIsSavingSplit(false);
+    }
+  };
+
+  const handleDeleteCustomSplit = (split: CustomSplitItem) => {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    Alert.alert(
+      'Hapus Training Split?',
+      `Yakin ingin menghapus "${split.title}" dari daftar kamu?`,
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Hapus',
+          style: 'destructive',
+          onPress: async () => {
+            await workoutService.deleteCustomSplit(split.id);
+            setCustomSplits((prev) => prev.filter((s) => s.id !== split.id));
+          },
+        },
+      ]
+    );
   };
 
   return (
@@ -195,6 +346,30 @@ export default function WorkoutScreen() {
           })}
         </View>
 
+        {/* Active Session Resume Banner */}
+        {activeSession && (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={handleResumeSession}
+            style={styles.activeBanner}>
+            <View style={styles.activeBannerLeft}>
+              <View style={styles.liveDotOuter}>
+                <View style={styles.liveDotInner} />
+              </View>
+              <View style={styles.flexOne}>
+                <Text style={styles.activeBannerLabel}>IN PROGRESS</Text>
+                <Text style={styles.activeBannerTitle} numberOfLines={1}>
+                  {activeSession.title || 'Active Workout'}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.resumeBadge}>
+              <Text style={styles.resumeBadgeText}>Resume</Text>
+              <Ionicons name="arrow-forward" size={12} color="#FFFFFF" />
+            </View>
+          </TouchableOpacity>
+        )}
+
         {/* 3. Primary Actions Grid */}
         <View style={styles.sectionBlock}>
           <Text style={styles.sectionLabel}>SESSION ACTIONS</Text>
@@ -236,23 +411,29 @@ export default function WorkoutScreen() {
               </View>
               <Text style={styles.actionCardTitle}>Exercise Library</Text>
               <Text style={styles.actionCardSub}>
-                {exerciseCount > 0
-                  ? `${exerciseCount} movements indexed`
+                {allExercises.length > 0
+                  ? `${allExercises.length} movements indexed`
                   : 'Browse by muscle & gear'}
               </Text>
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* 4. Structured Split Templates */}
+        {/* 4. Structured Split Templates + Custom Splits */}
         <View style={styles.sectionBlock}>
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionLabel}>TRAINING SPLITS</Text>
-            <Text style={styles.sectionMeta}>Tap to launch</Text>
+            <Text style={styles.sectionLabelNoMargin}>TRAINING SPLITS</Text>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={handleOpenCreateModal}
+              style={styles.addSplitButton}>
+              <Ionicons name="add" size={14} color="#FFFFFF" />
+              <Text style={styles.addSplitButtonText}>Add Split</Text>
+            </TouchableOpacity>
           </View>
 
           <View style={styles.splitList}>
-            {SPLIT_PRESETS.map((split) => (
+            {combinedSplits.map((split) => (
               <TouchableOpacity
                 key={split.id}
                 activeOpacity={0.85}
@@ -271,9 +452,34 @@ export default function WorkoutScreen() {
                   pointerEvents="none"
                 />
                 <View style={styles.splitTopRow}>
-                  <View style={styles.splitTagBadge}>
-                    <Text style={styles.splitTagText}>{split.tag}</Text>
+                  <View style={styles.splitTopLeftRow}>
+                    <View
+                      style={[
+                        styles.splitTagBadge,
+                        split.isCustom ? styles.splitTagBadgeCustom : null,
+                      ]}>
+                      <Text
+                        style={[
+                          styles.splitTagText,
+                          split.isCustom ? styles.splitTagTextCustom : null,
+                        ]}>
+                        {split.tag}
+                      </Text>
+                    </View>
+                    {split.isCustom && (
+                      <TouchableOpacity
+                        onPress={() => handleDeleteCustomSplit(split)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        style={styles.deleteSplitBtn}>
+                        <Ionicons
+                          name="trash-outline"
+                          size={13}
+                          color="#71717A"
+                        />
+                      </TouchableOpacity>
+                    )}
                   </View>
+
                   <View style={styles.splitDurationRow}>
                     <Ionicons name="time-outline" size={12} color="#71717A" />
                     <Text style={styles.splitDurationText}>
@@ -309,8 +515,8 @@ export default function WorkoutScreen() {
         {/* 5. Recent Logged Sessions from Database */}
         <View style={styles.sectionBlock}>
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionLabel}>RECENT LOGS</Text>
-            <Text style={styles.sectionMeta}>
+            <Text style={styles.sectionLabelNoMargin}>RECENT LOGS</Text>
+            <Text style={styles.sectionMetaNoMargin}>
               {recentSessions.length > 0
                 ? `Last ${Math.min(recentSessions.length, 5)} sessions`
                 : 'No logs yet'}
@@ -368,6 +574,211 @@ export default function WorkoutScreen() {
           )}
         </View>
       </ScrollView>
+
+      {/* Modal: Create Custom Training Split */}
+      <Modal
+        visible={showCreateModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowCreateModal(false)}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalSheet,
+              { paddingBottom: Math.max(insets.bottom, 20) },
+            ]}>
+            {/* Modal Header */}
+            <View style={styles.modalHeader}>
+              <View>
+                <Text style={styles.modalKicker}>CUSTOM ROUTINE</Text>
+                <Text style={styles.modalTitle}>New Training Split</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setShowCreateModal(false)}
+                style={styles.modalCloseBtn}>
+                <Ionicons name="close" size={18} color="#A1A1AA" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.modalBody}>
+              {/* 1. Split Name */}
+              <Text style={styles.inputLabel}>SPLIT NAME</Text>
+              <TextInput
+                value={newTitle}
+                onChangeText={setNewTitle}
+                placeholder="e.g. Arm Blaster, Upper Hypertrophy..."
+                placeholderTextColor="#52525B"
+                style={styles.modalInput}
+                selectionColor="#BE3144"
+              />
+
+              {/* 2. Target / Subtitle */}
+              <Text style={styles.inputLabel}>TARGET FOCUS (OPTIONAL)</Text>
+              <TextInput
+                value={newSubtitle}
+                onChangeText={setNewSubtitle}
+                placeholder="e.g. Chest, Side Delts & Triceps"
+                placeholderTextColor="#52525B"
+                style={styles.modalInput}
+                selectionColor="#BE3144"
+              />
+
+              {/* 3. Category Tag */}
+              <Text style={styles.inputLabel}>SPLIT CATEGORY</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.pillsRow}>
+                {TAG_OPTIONS.map((t) => {
+                  const active = newTag === t;
+                  return (
+                    <TouchableOpacity
+                      key={t}
+                      onPress={() => setNewTag(t)}
+                      style={[
+                        styles.optionPill,
+                        active ? styles.optionPillActive : null,
+                      ]}>
+                      <Text
+                        style={[
+                          styles.optionPillText,
+                          active ? styles.optionPillTextActive : null,
+                        ]}>
+                        {t}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {/* 4. Estimated Duration */}
+              <Text style={styles.inputLabel}>ESTIMATED DURATION</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.pillsRow}>
+                {DURATION_OPTIONS.map((d) => {
+                  const active = newDuration === d;
+                  return (
+                    <TouchableOpacity
+                      key={d}
+                      onPress={() => setNewDuration(d)}
+                      style={[
+                        styles.optionPill,
+                        active ? styles.optionPillActive : null,
+                      ]}>
+                      <Text
+                        style={[
+                          styles.optionPillText,
+                          active ? styles.optionPillTextActive : null,
+                        ]}>
+                        {d}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {/* 5. Exercise Selection */}
+              <View style={styles.exercisePickHeader}>
+                <Text style={styles.inputLabelNoMargin}>
+                  EXERCISES ({selectedExercises.length} SELECTED)
+                </Text>
+              </View>
+
+              {selectedExercises.length > 0 && (
+                <View style={styles.selectedExercisesWrap}>
+                  {selectedExercises.map((ex) => (
+                    <TouchableOpacity
+                      key={ex}
+                      onPress={() => togglePickExercise(ex)}
+                      style={styles.selectedExerciseChip}>
+                      <Text style={styles.selectedExerciseChipText}>{ex}</Text>
+                      <Ionicons name="close-circle" size={14} color="#FFFFFF" />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+
+              <View style={styles.searchExerciseRow}>
+                <Ionicons name="search-outline" size={16} color="#71717A" />
+                <TextInput
+                  value={exerciseSearch}
+                  onChangeText={setExerciseSearch}
+                  placeholder="Cari gerakan dari database atau ketik baru..."
+                  placeholderTextColor="#52525B"
+                  style={styles.searchExerciseInput}
+                  selectionColor="#BE3144"
+                  onSubmitEditing={handleAddCustomTypedExercise}
+                />
+                {exerciseSearch.trim().length > 0 && (
+                  <TouchableOpacity
+                    onPress={handleAddCustomTypedExercise}
+                    style={styles.addCustomExBtn}>
+                    <Text style={styles.addCustomExBtnText}>+ Add</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              <View style={styles.exerciseCatalogBox}>
+                {filteredModalExercises.map((name) => {
+                  const isPicked = selectedExercises.includes(name);
+                  return (
+                    <TouchableOpacity
+                      key={name}
+                      activeOpacity={0.75}
+                      onPress={() => togglePickExercise(name)}
+                      style={[
+                        styles.exercisePickRow,
+                        isPicked ? styles.exercisePickRowActive : null,
+                      ]}>
+                      <Text
+                        style={[
+                          styles.exercisePickName,
+                          isPicked ? styles.exercisePickNameActive : null,
+                        ]}>
+                        {name}
+                      </Text>
+                      <Ionicons
+                        name={
+                          isPicked ? 'checkmark-circle' : 'add-circle-outline'
+                        }
+                        size={18}
+                        color={isPicked ? '#BE3144' : '#52525B'}
+                      />
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </ScrollView>
+
+            {/* Save Button */}
+            <View style={styles.modalFooter}>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                disabled={isSavingSplit}
+                onPress={handleSaveCustomSplit}
+                style={styles.saveSplitButton}>
+                <LinearGradient
+                  colors={['#E63950', '#BE3144']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={styles.saveSplitGradient}>
+                  <Ionicons name="checkmark-circle" size={17} color="#FFFFFF" />
+                  <Text style={styles.saveSplitText}>
+                    {isSavingSplit ? 'Saving...' : 'Save Training Split'}
+                  </Text>
+                </LinearGradient>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -543,7 +954,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    marginBottom: 12,
   },
   sectionLabel: {
     color: '#71717A',
@@ -552,11 +963,31 @@ const styles = StyleSheet.create({
     letterSpacing: 0.9,
     marginBottom: 10,
   },
-  sectionMeta: {
+  sectionLabelNoMargin: {
+    color: '#71717A',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.9,
+  },
+  sectionMetaNoMargin: {
     color: '#52525B',
     fontSize: 11,
     fontWeight: '600',
-    marginBottom: 10,
+  },
+  addSplitButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#BE3144',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderCurve: 'continuous',
+  },
+  addSplitButtonText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '800',
   },
   actionGrid: {
     flexDirection: 'row',
@@ -570,6 +1001,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderCurve: 'continuous',
     padding: 15,
+    overflow: 'hidden',
   },
   actionCardPrimary: {
     borderColor: 'rgba(190, 49, 68, 0.35)',
@@ -620,12 +1052,18 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderCurve: 'continuous',
     padding: 15,
+    overflow: 'hidden',
   },
   splitTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 8,
+  },
+  splitTopLeftRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   splitTagBadge: {
     backgroundColor: '#141418',
@@ -636,11 +1074,21 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     borderCurve: 'continuous',
   },
+  splitTagBadgeCustom: {
+    backgroundColor: 'rgba(190, 49, 68, 0.15)',
+    borderColor: 'rgba(190, 49, 68, 0.38)',
+  },
   splitTagText: {
     color: '#A1A1AA',
     fontSize: 9.5,
     fontWeight: '800',
     letterSpacing: 0.6,
+  },
+  splitTagTextCustom: {
+    color: '#E63950',
+  },
+  deleteSplitBtn: {
+    padding: 2,
   },
   splitDurationRow: {
     flexDirection: 'row',
@@ -779,5 +1227,214 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.5,
     marginTop: 1,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: '#0A0A0D',
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    borderTopWidth: 1,
+    borderColor: '#222228',
+    maxHeight: '88%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#18181D',
+  },
+  modalKicker: {
+    color: '#BE3144',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  modalTitle: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '900',
+    letterSpacing: -0.4,
+    marginTop: 2,
+  },
+  modalCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#141418',
+    borderWidth: 1,
+    borderColor: '#25252C',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalBody: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingBottom: 20,
+  },
+  inputLabel: {
+    color: '#A1A1AA',
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    marginBottom: 8,
+    marginTop: 12,
+  },
+  inputLabelNoMargin: {
+    color: '#A1A1AA',
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  modalInput: {
+    backgroundColor: '#121216',
+    borderWidth: 1,
+    borderColor: '#24242B',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  pillsRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  optionPill: {
+    backgroundColor: '#121216',
+    borderWidth: 1,
+    borderColor: '#24242B',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+  optionPillActive: {
+    backgroundColor: 'rgba(190, 49, 68, 0.16)',
+    borderColor: '#BE3144',
+  },
+  optionPillText: {
+    color: '#8E8E93',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  optionPillTextActive: {
+    color: '#FFFFFF',
+  },
+  exercisePickHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  selectedExercisesWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 10,
+  },
+  selectedExerciseChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#BE3144',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  selectedExerciseChipText: {
+    color: '#FFFFFF',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  searchExerciseRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#121216',
+    borderWidth: 1,
+    borderColor: '#24242B',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 42,
+    gap: 8,
+    marginBottom: 10,
+  },
+  searchExerciseInput: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 13,
+    paddingVertical: 0,
+  },
+  addCustomExBtn: {
+    backgroundColor: '#BE3144',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 7,
+  },
+  addCustomExBtnText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  exerciseCatalogBox: {
+    backgroundColor: '#0E0E12',
+    borderWidth: 1,
+    borderColor: '#1E1E24',
+    borderRadius: 14,
+    maxHeight: 210,
+    overflow: 'hidden',
+  },
+  exercisePickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: '#18181D',
+  },
+  exercisePickRowActive: {
+    backgroundColor: 'rgba(190, 49, 68, 0.08)',
+  },
+  exercisePickName: {
+    color: '#D4D4D8',
+    fontSize: 13,
+    fontWeight: '600',
+    flex: 1,
+    paddingRight: 8,
+  },
+  exercisePickNameActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  modalFooter: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#18181D',
+  },
+  saveSplitButton: {
+    height: 50,
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  saveSplitGradient: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  saveSplitText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
   },
 });

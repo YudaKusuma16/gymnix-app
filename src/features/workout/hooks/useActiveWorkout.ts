@@ -33,22 +33,20 @@ export function useActiveWorkout() {
     return workoutService.getActiveSession()?.id || '';
   });
 
-  // Timer states
-  // Timer should ONLY start when user inputs weight/reps, checks a set, or taps timer
+  // Timer states — synced with workoutService shared timer & pause state
   const [isTimerStarted, setIsTimerStarted] = useState<boolean>(() => {
-    if (isNewSession) return false;
+    if (isNewSession) return true;
     const existing = workoutService.getActiveSession();
-    return Boolean(existing && existing.duration_seconds > 0);
+    return Boolean(existing) || isResume;
   });
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(() => {
     if (isNewSession) return 0;
-    const existing = workoutService.getActiveSession();
-    if (existing && existing.duration_seconds > 0) {
-      return existing.duration_seconds;
-    }
-    return 0;
+    return workoutService.getActiveSessionElapsedSeconds();
   });
-  const [isSessionPaused, setIsSessionPaused] = useState(false);
+  const [isSessionPaused, setIsSessionPaused] = useState<boolean>(() => {
+    if (isNewSession) return false;
+    return workoutService.isSessionPaused();
+  });
 
   // Rest interval countdown timer (starts at 90s, inactive initially)
   const [restSeconds, setRestSeconds] = useState(90);
@@ -121,6 +119,8 @@ export function useActiveWorkout() {
     if (params.exerciseName) {
       return [params.exerciseName];
     }
+    const saved = workoutService.getActiveSessionExercises();
+    if (saved.length > 0) return saved;
     return [];
   }, [params.exercises, params.exerciseName]);
 
@@ -155,11 +155,14 @@ export function useActiveWorkout() {
     let isMounted = true;
 
     if (!sessionId && !isTerminatedRef.current) {
-      workoutService.startSession(workoutTitle).then((id) => {
+      workoutService.startSession(workoutTitle, parsedExercises).then((id) => {
         if (isMounted && !isTerminatedRef.current) {
           setSessionId(id);
+          setIsTimerStarted(true);
         }
       });
+    } else if (parsedExercises.length > 0) {
+      workoutService.setActiveSessionExercises(parsedExercises);
     }
 
     if (parsedExercises.length === 0 && dbExercises.length === 0) {
@@ -200,11 +203,11 @@ export function useActiveWorkout() {
     return [];
   }, [parsedExercises, dbExercises]);
 
-  // Elapsed timer ticker - only ticks if timer is started and not paused
+  // Elapsed timer ticker - synced with workoutService so pause/resume works across screens
   useEffect(() => {
     if (!isTimerStarted || isSessionPaused) return;
     const interval = setInterval(() => {
-      setElapsedSeconds((prev) => prev + 1);
+      setElapsedSeconds(workoutService.getActiveSessionElapsedSeconds());
     }, 1000);
     return () => clearInterval(interval);
   }, [isTimerStarted, isSessionPaused]);
@@ -344,8 +347,12 @@ export function useActiveWorkout() {
     if (!isTimerStarted) {
       setIsTimerStarted(true);
       setIsSessionPaused(false);
+      workoutService.setSessionPaused(false);
     } else {
-      setIsSessionPaused((prev) => !prev);
+      const nextPaused = !isSessionPaused;
+      setIsSessionPaused(nextPaused);
+      workoutService.setSessionPaused(nextPaused);
+      setElapsedSeconds(workoutService.getActiveSessionElapsedSeconds());
     }
   };
 
