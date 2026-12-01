@@ -26,7 +26,10 @@ export default function HomeScreen() {
     athleteName: profileService.getCachedAthleteName(),
     avatarUrl: profileService.getCachedAvatarUrl(),
     activeSession: null,
-    todayExercises: ['Barbell Squat', 'Bench Press', 'Barbell Row', 'Overhead Press', 'Deadlift'],
+    hasCustomSplit: false,
+    todayWorkoutTitle: '',
+    todayWorkoutDuration: '',
+    todayExercises: [],
     weeklyVolume: [
       { day: 'Mon', value: '0', numeric: 0, heightPercent: 16 },
       { day: 'Tue', value: '0', numeric: 0, heightPercent: 16 },
@@ -85,10 +88,14 @@ export default function HomeScreen() {
 
   const handleStartWorkout = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    if (!dashboard.hasCustomSplit) {
+      router.push('/(tabs)/workout');
+      return;
+    }
     router.push({
       pathname: '/workout-active',
       params: {
-        title: 'Full Body Strength',
+        title: dashboard.todayWorkoutTitle || 'Workout Session',
         exercises: JSON.stringify(dashboard.todayExercises),
       },
     });
@@ -196,36 +203,58 @@ export default function HomeScreen() {
 
             {/* Header: Title & Duration */}
             <View style={styles.workoutHeaderRow}>
-              <Text style={styles.workoutTitle}>Full Body Strength</Text>
-              <View style={styles.workoutDurationInline}>
-                <Ionicons name="time-outline" size={13} color="#8E8E93" />
-                <Text style={styles.workoutDurationText}>45 min</Text>
-              </View>
+              <Text style={styles.workoutTitle}>
+                {dashboard.hasCustomSplit
+                  ? dashboard.todayWorkoutTitle
+                  : 'No Training Split Yet'}
+              </Text>
+              {dashboard.hasCustomSplit && dashboard.todayWorkoutDuration ? (
+                <View style={styles.workoutDurationInline}>
+                  <Ionicons name="time-outline" size={13} color="#8E8E93" />
+                  <Text style={styles.workoutDurationText}>
+                    {dashboard.todayWorkoutDuration}
+                  </Text>
+                </View>
+              ) : null}
             </View>
 
             {/* Exercise Movements Horizontal Wrap Cards */}
-            <View style={styles.exerciseCardsRowWrap}>
-              {dashboard.todayExercises.map((name, idx) => (
-                <View key={idx} style={styles.exerciseCard}>
-                  <Text style={styles.exerciseNameText}>{name}</Text>
-                </View>
-              ))}
-            </View>
+            {dashboard.hasCustomSplit && dashboard.todayExercises.length > 0 ? (
+              <View style={styles.exerciseCardsRowWrap}>
+                {dashboard.todayExercises.map((name, idx) => (
+                  <View key={idx} style={styles.exerciseCard}>
+                    <Text style={styles.exerciseNameText}>{name}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <Text style={{ color: '#8E8E93', fontSize: 13, lineHeight: 19, marginBottom: 14 }}>
+                Create a training split in the Workout tab so your scheduled routine appears here.
+              </Text>
+            )}
 
-            {/* Start Workout Button with Gradient & Play Icon */}
+            {/* Start Workout / Create Split Button */}
             <TouchableOpacity
               activeOpacity={0.88}
               onPress={handleStartWorkout}
               style={styles.startWorkoutButton}
               accessibilityRole="button"
-              accessibilityLabel="Start workout">
+              accessibilityLabel={
+                dashboard.hasCustomSplit ? 'Start workout' : 'Go to Workout tab'
+              }>
               <LinearGradient
                 colors={['#E63950', '#BE3144']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 0 }}
                 style={styles.startWorkoutGradient}>
-                <Text style={styles.startWorkoutText}>Start Workout</Text>
-                <Ionicons name="play" size={12} color="#FFFFFF" />
+                <Text style={styles.startWorkoutText}>
+                  {dashboard.hasCustomSplit ? 'Start Workout' : 'Create Split in Workout'}
+                </Text>
+                <Ionicons
+                  name={dashboard.hasCustomSplit ? 'play' : 'arrow-forward'}
+                  size={12}
+                  color="#FFFFFF"
+                />
               </LinearGradient>
             </TouchableOpacity>
           </View>

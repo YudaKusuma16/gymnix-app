@@ -4,7 +4,6 @@
 
 import { profileService } from '@/features/profile/services/profileService';
 import { workoutService, LocalWorkoutSessionRow } from '@/features/workout/services/workoutService';
-import { exerciseService } from '@/features/exercises/services/exerciseService';
 
 export interface VolumeDay {
   day: string;
@@ -17,6 +16,9 @@ export interface HomeDashboardData {
   athleteName: string;
   avatarUrl: string | null;
   activeSession: LocalWorkoutSessionRow | null;
+  hasCustomSplit: boolean;
+  todayWorkoutTitle: string;
+  todayWorkoutDuration: string;
   todayExercises: string[];
   weeklyVolume: VolumeDay[];
   totalWeeklyVolumeKg: number;
@@ -37,19 +39,23 @@ export const homeService = {
     // 2. Active Session check (Resume Banner)
     const activeSession = workoutService.getActiveSession();
 
-    // 3. Today's dynamic exercises from database
+    // 3. Today's workout synced from user's Training Splits in Workout tab
+    let hasCustomSplit = false;
+    let todayWorkoutTitle = '';
+    let todayWorkoutDuration = '';
     let todayExercises: string[] = [];
+
     try {
-      const allExercises = await exerciseService.getAll();
-      if (allExercises.length > 0) {
-        todayExercises = allExercises.slice(0, 5).map((e) => e.name);
+      const customSplits = await workoutService.getCustomSplits();
+      if (customSplits && customSplits.length > 0) {
+        const primarySplit = customSplits[0];
+        hasCustomSplit = true;
+        todayWorkoutTitle = primarySplit.title;
+        todayWorkoutDuration = primarySplit.estMinutes || '45 min';
+        todayExercises = primarySplit.defaultExercises || [];
       }
     } catch (e) {
-      console.warn('[HomeService] Could not load today exercises:', e);
-    }
-
-    if (todayExercises.length === 0) {
-      todayExercises = ['Squat', 'Bench Press', 'Barbell Row', 'Overhead Press', 'Deadlift'];
+      console.warn('[HomeService] Could not load custom splits:', e);
     }
 
     // 4. Weekly Volume calculation from real workout sessions
@@ -97,6 +103,9 @@ export const homeService = {
       athleteName,
       avatarUrl,
       activeSession,
+      hasCustomSplit,
+      todayWorkoutTitle,
+      todayWorkoutDuration,
       todayExercises,
       weeklyVolume,
       totalWeeklyVolumeKg,
