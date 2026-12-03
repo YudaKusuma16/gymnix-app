@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { Skeleton } from '@/components/ui/skeleton';
 import { capitalizeWords } from '@/utils/formatters';
 import { ExerciseItem } from '../types/exercise.types';
 import { getExerciseImageUrl } from '../utils/muscleMapping';
@@ -63,15 +62,15 @@ export const ExerciseCard = React.memo(function ExerciseCard({
           {imageUrl && !hasImageError ? (
             <>
               {!isImageLoaded && (
-                <Skeleton
-                  width={52}
-                  height={52}
-                  borderRadius={14}
+                <View
                   style={{
                     position: 'absolute',
                     top: 0,
                     left: 0,
-                    backgroundColor: '#2A2A32',
+                    width: 52,
+                    height: 52,
+                    borderRadius: 14,
+                    backgroundColor: '#1E1E24',
                   }}
                 />
               )}
@@ -80,7 +79,7 @@ export const ExerciseCard = React.memo(function ExerciseCard({
                 style={{ width: 52, height: 52 }}
                 contentFit="cover"
                 autoplay={false}
-                transition={220}
+                transition={120}
                 cachePolicy="memory-disk"
                 recyclingKey={exercise.id}
                 onLoad={() => setLoadedId(exercise.id)}

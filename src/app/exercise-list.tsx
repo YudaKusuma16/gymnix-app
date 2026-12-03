@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -381,11 +382,11 @@ export default function ExerciseListScreen() {
           getItemLayout={getItemLayout}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          initialNumToRender={15}
-          maxToRenderPerBatch={15}
-          windowSize={11}
-          updateCellsBatchingPeriod={50}
-          removeClippedSubviews={false}
+          initialNumToRender={10}
+          maxToRenderPerBatch={6}
+          windowSize={5}
+          updateCellsBatchingPeriod={30}
+          removeClippedSubviews={Platform.OS === 'android'}
           style={{ flex: 1 }}
           contentContainerStyle={{
             paddingHorizontal: 16,
