@@ -16,10 +16,12 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
+import { useHasActiveWorkout } from '@/features/workout/components/ActiveWorkoutFloatingBar';
 
 export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const hasActiveWorkout = useHasActiveWorkout();
   const [activeDayIdx, setActiveDayIdx] = useState<number>((new Date().getDay() + 6) % 7);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [dashboard, setDashboard] = useState<HomeDashboardData>(() => ({
@@ -117,7 +119,7 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: insets.bottom + 84 },
+          { paddingBottom: insets.bottom + (hasActiveWorkout ? 156 : 84) },
         ]}>
         {/* 1. Header: Greeting & Profile Avatar */}
         <View style={styles.headerRow}>

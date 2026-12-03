@@ -39,6 +39,11 @@ export function useExerciseList() {
   }, [searchQuery]);
 
   useEffect(() => {
+    // Skip redundant background refetch when full session data is already in memory
+    if (exerciseService.hasFreshMemoryCache()) {
+      return;
+    }
+
     let isMounted = true;
 
     exerciseService

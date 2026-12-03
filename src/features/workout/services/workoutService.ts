@@ -263,6 +263,39 @@ export const workoutService = {
 
     if (db) {
       try {
+        const logParts = params.logId.split('_log_');
+        const derivedSessionId =
+          logParts.length > 1 && logParts[0]
+            ? logParts[0]
+            : activeSessionInMemory?.id || 'local_session';
+        const derivedExerciseName =
+          logParts.length > 1 && logParts[1] ? logParts[1] : 'exercise';
+
+        // Ensure parent session & workout log rows exist to satisfy SQLite FOREIGN KEY constraints
+        db.runSync(
+          `INSERT OR IGNORE INTO local_workout_sessions (id, user_id, title, started_at, status, sync_status, updated_at)
+           VALUES (?, ?, ?, ?, 'in_progress', 'pending', ?)`,
+          [
+            derivedSessionId,
+            activeSessionInMemory?.user_id || 'local_athlete',
+            activeSessionInMemory?.title || 'Workout Session',
+            activeSessionInMemory?.started_at || now,
+            now,
+          ]
+        );
+
+        db.runSync(
+          `INSERT OR IGNORE INTO local_workout_logs (id, session_id, exercise_id, exercise_name, order_index, updated_at, sync_status)
+           VALUES (?, ?, ?, ?, 0, ?, 'pending')`,
+          [
+            params.logId,
+            derivedSessionId,
+            derivedExerciseName,
+            derivedExerciseName,
+            now,
+          ]
+        );
+
         db.runSync(
           `INSERT OR REPLACE INTO local_workout_sets (id, workout_log_id, set_number, weight_kg, reps, completed, updated_at, sync_status)
            VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,

@@ -455,7 +455,7 @@ export const profileService = {
   /**
    * Upload user avatar photo to Supabase Storage ('avatars' bucket)
    */
-  async uploadProfileAvatar(imageUri: string): Promise<string | null> {
+  async uploadProfileAvatar(imageUri: string, base64?: string): Promise<string | null> {
     try {
       const { data: { user } } = await supabase.auth.getUser();
       const userId = user?.id || 'guest_user';
@@ -464,7 +464,7 @@ export const profileService = {
       await saveLocalAvatarUri(userId, imageUri);
       inMemoryAvatarUrl = imageUri;
 
-      const result = await uploadAvatar(userId, imageUri);
+      const result = await uploadAvatar(userId, imageUri, base64);
       if (!result) {
         // Clear any stale broken remote avatar_path so localUri is used
         if (user) {

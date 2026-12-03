@@ -3,7 +3,6 @@
  * Reference: arsitektur_full_fitness_tracking_expo_supabase.md (Section 7.6)
  */
 
-import { Platform } from 'react-native';
 import { supabase } from '@/lib/supabase';
 
 export type StorageBucket = 'avatars' | 'progress-photos' | 'user-attachments';
@@ -14,16 +13,59 @@ export interface UploadResult {
   error: Error | null;
 }
 
-async function readLocalUriAsArrayBuffer(uri: string): Promise<ArrayBuffer> {
-  if (Platform.OS === 'web') {
-    const response = await fetch(uri);
-    return await response.arrayBuffer();
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function base64ToArrayBuffer(rawBase64: string): ArrayBuffer {
+  const cleaned = rawBase64
+    .replace(/^data:[^;]+;base64,/, '')
+    .replace(/[^A-Za-z0-9+/=]/g, '');
+
+  let padding = 0;
+  if (cleaned.endsWith('==')) padding = 2;
+  else if (cleaned.endsWith('=')) padding = 1;
+
+  const byteLength = Math.floor((cleaned.length * 3) / 4) - padding;
+  const bytes = new Uint8Array(Math.max(0, byteLength));
+
+  let p = 0;
+  for (let i = 0; i < cleaned.length; i += 4) {
+    const e1 = BASE64_CHARS.indexOf(cleaned[i]);
+    const e2 = BASE64_CHARS.indexOf(cleaned[i + 1]);
+    const e3 = cleaned[i + 2] === '=' ? 0 : BASE64_CHARS.indexOf(cleaned[i + 2]);
+    const e4 = cleaned[i + 3] === '=' ? 0 : BASE64_CHARS.indexOf(cleaned[i + 3]);
+
+    if (e1 < 0 || e2 < 0) break;
+
+    const triple = (e1 << 18) | (e2 << 12) | ((e3 & 63) << 6) | (e4 & 63);
+    if (p < byteLength) bytes[p++] = (triple >> 16) & 255;
+    if (p < byteLength) bytes[p++] = (triple >> 8) & 255;
+    if (p < byteLength) bytes[p++] = triple & 255;
   }
 
+  return bytes.buffer;
+}
+
+async function readLocalUriAsArrayBuffer(uri: string): Promise<ArrayBuffer> {
+  if (uri.startsWith('data:')) {
+    return base64ToArrayBuffer(uri);
+  }
+
+  // 1. Try standard fetch() first (works across Web & modern Expo/React Native)
+  try {
+    const response = await fetch(uri);
+    const buffer = await response.arrayBuffer();
+    if (buffer && buffer.byteLength > 0) {
+      return buffer;
+    }
+  } catch {
+    // Fall through to XMLHttpRequest fallback
+  }
+
+  // 2. Fallback to XMLHttpRequest
   return await new Promise<ArrayBuffer>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.onload = () => {
-      if (xhr.response) {
+      if (xhr.response && (xhr.response as ArrayBuffer).byteLength > 0) {
         resolve(xhr.response as ArrayBuffer);
       } else {
         reject(new Error('Empty response reading local file'));
@@ -37,7 +79,7 @@ async function readLocalUriAsArrayBuffer(uri: string): Promise<ArrayBuffer> {
 }
 
 /**
- * Upload a local file (e.g. from expo-image-picker file:// uri) to a Supabase Storage bucket.
+ * Upload a local file (e.g. from expo-image-picker file:// uri or base64) to a Supabase Storage bucket.
  */
 export async function uploadFile(
   bucket: StorageBucket,
@@ -46,6 +88,7 @@ export async function uploadFile(
   options?: {
     contentType?: string;
     upsert?: boolean;
+    base64?: string;
   }
 ): Promise<UploadResult> {
   try {
@@ -54,7 +97,9 @@ export async function uploadFile(
       options?.contentType ||
       (localUri.endsWith('.png') ? 'image/png' : 'image/jpeg');
 
-    const arrayBuffer = await readLocalUriAsArrayBuffer(localUri);
+    const arrayBuffer = options?.base64
+      ? base64ToArrayBuffer(options.base64)
+      : await readLocalUriAsArrayBuffer(localUri);
     if (!arrayBuffer || arrayBuffer.byteLength === 0) {
       return { path: '', url: null, error: new Error('Image file is empty (0 bytes)') };
     }
@@ -135,7 +180,8 @@ export async function deleteFile(bucket: StorageBucket, path: string): Promise<b
  */
 export async function uploadAvatar(
   userId: string,
-  localUri: string
+  localUri: string,
+  base64?: string
 ): Promise<{ path: string; publicUrl: string } | null> {
   const ext = localUri.split('.').pop()?.toLowerCase() || 'jpg';
   const cleanExt = ['jpg', 'jpeg', 'png', 'webp'].includes(ext) ? ext : 'jpg';
@@ -144,6 +190,7 @@ export async function uploadAvatar(
   const result = await uploadFile('avatars', path, localUri, {
     contentType: `image/${cleanExt === 'jpg' ? 'jpeg' : cleanExt}`,
     upsert: true,
+    base64,
   });
 
   if (result.error || !result.url) {
