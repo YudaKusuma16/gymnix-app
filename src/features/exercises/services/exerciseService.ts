@@ -2,11 +2,24 @@ import { supabase } from '@/lib/supabase';
 import { getDatabase } from '@/lib/sqlite';
 import { ExerciseItem } from '../types/exercise.types';
 
+let memoryCache: ExerciseItem[] | null = null;
+
 export const exerciseService = {
   /**
-   * Synchronously read exercises from local SQLite cache for instant frame 0 rendering
+   * Returns true if full exercise data has already been synced into memory this session
+   */
+  hasFreshMemoryCache(): boolean {
+    return memoryCache !== null && memoryCache.length > 0;
+  },
+
+  /**
+   * Synchronously read exercises from in-memory or local SQLite cache for instant frame 0 rendering
    */
   getCachedSync(): ExerciseItem[] {
+    if (memoryCache && memoryCache.length > 0) {
+      return memoryCache;
+    }
+
     const db = getDatabase();
     if (db) {
       try {
@@ -43,6 +56,9 @@ export const exerciseService = {
       if (error) throw error;
 
       const exercises = (data as unknown as ExerciseItem[]) || [];
+      if (exercises.length > 0) {
+        memoryCache = exercises;
+      }
 
       // Cache into local SQLite for offline access
       const db = getDatabase();

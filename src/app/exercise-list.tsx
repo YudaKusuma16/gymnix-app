@@ -15,8 +15,10 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from '@/utils/haptics';
 import { capitalizeWords } from '@/utils/formatters';
 import { useExerciseList } from '@/features/exercises/hooks/useExerciseList';
-import { ExerciseCard } from '@/features/exercises/components/ExerciseCard';
+import { EXERCISE_ROW_HEIGHT, ExerciseCard } from '@/features/exercises/components/ExerciseCard';
 import { ExerciseItem } from '@/features/exercises/types/exercise.types';
+
+const LIST_HEADER_HEIGHT = 28;
 
 export default function ExerciseListScreen() {
   const router = useRouter();
@@ -86,6 +88,40 @@ export default function ExerciseListScreen() {
   }, [toggleSelectExercise]);
 
   const keyExtractor = useCallback((item: ExerciseItem) => item.id, []);
+
+  const getItemLayout = useCallback(
+    (_data: ArrayLike<ExerciseItem> | null | undefined, index: number) => ({
+      length: EXERCISE_ROW_HEIGHT,
+      offset: LIST_HEADER_HEIGHT + EXERCISE_ROW_HEIGHT * index,
+      index,
+    }),
+    []
+  );
+
+  const listHeaderComponent = useMemo(
+    () =>
+      filteredExercises.length > 0 ? (
+        <View style={{ height: LIST_HEADER_HEIGHT, justifyContent: 'center' }}>
+          <Text className="text-[#52525B] text-[11px] font-bold uppercase tracking-wider pl-1">
+            {filteredExercises.length} Exercises Available
+          </Text>
+        </View>
+      ) : undefined,
+    [filteredExercises.length]
+  );
+
+  const listEmptyComponent = useMemo(
+    () => (
+      <View className="items-center justify-center py-20 gap-2">
+        <Ionicons name="barbell-outline" size={40} color="#3F3F46" />
+        <Text className="text-white font-bold text-base mt-2">No exercises found</Text>
+        <Text className="text-[#71717A] text-xs text-center max-w-[240px]">
+          Try adjusting your search query or reset active filters.
+        </Text>
+      </View>
+    ),
+    []
+  );
 
   const renderExerciseItem = useCallback(
     ({ item }: { item: ExerciseItem }) => (
@@ -342,34 +378,22 @@ export default function ExerciseListScreen() {
           data={filteredExercises}
           keyExtractor={keyExtractor}
           renderItem={renderExerciseItem}
+          getItemLayout={getItemLayout}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          initialNumToRender={12}
-          maxToRenderPerBatch={10}
-          windowSize={5}
-          removeClippedSubviews={true}
+          initialNumToRender={15}
+          maxToRenderPerBatch={15}
+          windowSize={11}
+          updateCellsBatchingPeriod={50}
+          removeClippedSubviews={false}
+          style={{ flex: 1 }}
           contentContainerStyle={{
             paddingHorizontal: 16,
-            paddingTop: 12,
+            paddingTop: 8,
             paddingBottom: isWorkoutMode && selectedCount > 0 ? insets.bottom + 90 : insets.bottom + 40,
           }}
-          className="flex-1"
-          ListHeaderComponent={
-            filteredExercises.length > 0 ? (
-              <Text className="text-[#52525B] text-[11px] font-bold uppercase tracking-wider mb-2 pl-1">
-                {filteredExercises.length} Exercises Available
-              </Text>
-            ) : undefined
-          }
-          ListEmptyComponent={
-            <View className="items-center justify-center py-20 gap-2">
-              <Ionicons name="barbell-outline" size={40} color="#3F3F46" />
-              <Text className="text-white font-bold text-base mt-2">No exercises found</Text>
-              <Text className="text-[#71717A] text-xs text-center max-w-[240px]">
-                Try adjusting your search query or reset active filters.
-              </Text>
-            </View>
-          }
+          ListHeaderComponent={listHeaderComponent}
+          ListEmptyComponent={listEmptyComponent}
         />
       )}
 

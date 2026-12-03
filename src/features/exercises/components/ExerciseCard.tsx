@@ -1,10 +1,13 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
+import { Skeleton } from '@/components/ui/skeleton';
 import { capitalizeWords } from '@/utils/formatters';
 import { ExerciseItem } from '../types/exercise.types';
 import { getExerciseImageUrl } from '../utils/muscleMapping';
+
+export const EXERCISE_ROW_HEIGHT = 76;
 
 interface ExerciseCardProps {
   exercise: ExerciseItem;
@@ -21,6 +24,12 @@ export const ExerciseCard = React.memo(function ExerciseCard({
   onPress,
   onToggleSelect,
 }: ExerciseCardProps) {
+  const [loadedId, setLoadedId] = useState<string | null>(null);
+  const [errorId, setErrorId] = useState<string | null>(null);
+
+  const isImageLoaded = loadedId === exercise.id;
+  const hasImageError = errorId === exercise.id;
+
   const getEquipmentIcon = (equipment?: string | null) => {
     const eq = equipment?.toLowerCase() || '';
     if (eq.includes('barbell')) return 'barbell-outline';
@@ -41,9 +50,9 @@ export const ExerciseCard = React.memo(function ExerciseCard({
 
   return (
     <View
-      className={`py-2.5 px-1 flex-row items-center justify-between ${
-        isSelected ? 'bg-[#1A1416]/70 rounded-2xl px-2' : ''
-      }`}>
+      style={{ height: EXERCISE_ROW_HEIGHT }}
+      className={`px-1 flex-row items-center justify-between ${isSelected ? 'bg-[#1A1416]/70 rounded-2xl px-2' : ''
+        }`}>
       {/* Clickable Content (Opens Exercise Detail) */}
       <TouchableOpacity
         onPress={() => onPress(exercise)}
@@ -51,15 +60,33 @@ export const ExerciseCard = React.memo(function ExerciseCard({
         className="flex-row items-center gap-3.5 flex-1 pr-3">
         {/* Thumbnail Image / Icon */}
         <View className="w-13 h-13 rounded-2xl bg-[#141416] border border-[#222226] items-center justify-center overflow-hidden">
-          {imageUrl ? (
-            <Image
-              source={{ uri: imageUrl }}
-              style={{ width: 52, height: 52 }}
-              contentFit="cover"
-              autoplay={false}
-              cachePolicy="memory-disk"
-              recyclingKey={exercise.id}
-            />
+          {imageUrl && !hasImageError ? (
+            <>
+              {!isImageLoaded && (
+                <Skeleton
+                  width={52}
+                  height={52}
+                  borderRadius={14}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    backgroundColor: '#2A2A32',
+                  }}
+                />
+              )}
+              <Image
+                source={{ uri: imageUrl }}
+                style={{ width: 52, height: 52 }}
+                contentFit="cover"
+                autoplay={false}
+                transition={220}
+                cachePolicy="memory-disk"
+                recyclingKey={exercise.id}
+                onLoad={() => setLoadedId(exercise.id)}
+                onError={() => setErrorId(exercise.id)}
+              />
+            </>
           ) : (
             <Ionicons
               name={getEquipmentIcon(exercise.equipment)}
@@ -70,15 +97,19 @@ export const ExerciseCard = React.memo(function ExerciseCard({
         </View>
 
         <View className="flex-1">
-          <Text className="text-white text-[15px] font-bold leading-snug">
+          <Text
+            numberOfLines={2}
+            className="text-white text-[15px] font-bold leading-snug">
             {capitalizeWords(exercise.name)}
           </Text>
           <View className="flex-row items-center gap-1.5 mt-1">
-            <Text className="text-[#BE3144] text-xs font-semibold">
+            <Text
+              numberOfLines={1}
+              className="text-[#BE3144] text-xs font-semibold shrink">
               {capitalizeWords(primaryMuscle)}
             </Text>
             <Text className="text-[#3F3F46]">•</Text>
-            <Text className="text-[#71717A] text-xs">
+            <Text numberOfLines={1} className="text-[#71717A] text-xs shrink">
               {capitalizeWords(exercise.equipment || 'Body Only')}
             </Text>
           </View>
@@ -91,11 +122,10 @@ export const ExerciseCard = React.memo(function ExerciseCard({
           onPress={() => onToggleSelect?.(exercise)}
           activeOpacity={0.7}
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-          className={`w-8 h-8 rounded-full items-center justify-center border ${
-            isSelected
+          className={`w-8 h-8 rounded-full items-center justify-center border ${isSelected
               ? 'bg-[#BE3144] border-[#BE3144]'
               : 'bg-[#BE3144]/15 border-[#BE3144]/35 active:bg-[#BE3144]/30'
-          }`}>
+            }`}>
           <Ionicons
             name={isSelected ? 'checkmark' : 'add'}
             size={16}
