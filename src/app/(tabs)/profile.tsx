@@ -16,9 +16,11 @@ import { PersonalRecordsCard } from '@/features/profile/components/PersonalRecor
 import { LifetimeStatsCard } from '@/features/profile/components/LifetimeStatsCard';
 import { WorkoutHeatmapCard } from '@/features/profile/components/WorkoutHeatmapCard';
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
+import { useHasActiveWorkout } from '@/features/workout/components/ActiveWorkoutFloatingBar';
 
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
+  const hasActiveWorkout = useHasActiveWorkout();
   const {
     profile,
     loading,
@@ -62,7 +64,7 @@ export default function ProfileScreen() {
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: insets.bottom + 88 },
+          { paddingBottom: insets.bottom + (hasActiveWorkout ? 156 : 88) },
         ]}>
         {loading ? (
           <View style={{ gap: 14 }}>

@@ -17,12 +17,14 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from '@/utils/haptics';
 import { useGymList } from '@/features/gyms/hooks/useGymList';
 import { GymItem } from '@/features/gyms/types/gym.types';
+import { useHasActiveWorkout } from '@/features/workout/components/ActiveWorkoutFloatingBar';
 
 const defaultGymImage = require('@/assets/images/gym-images.png');
 
 export default function GymsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const hasActiveWorkout = useHasActiveWorkout();
   const {
     selectedFilter,
     selectFilter,
@@ -97,7 +99,7 @@ export default function GymsScreen() {
         }
         contentContainerStyle={[
           styles.scrollBody,
-          { paddingBottom: insets.bottom + 88 },
+          { paddingBottom: insets.bottom + (hasActiveWorkout ? 156 : 88) },
         ]}>
         {/* Search Input Bar */}
         <View style={styles.searchBar}>

@@ -36,6 +36,8 @@ export default function EditProfileScreen() {
   const [experience, setExperience] = useState('');
   const [frequency, setFrequency] = useState('');
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
+  const [avatarBase64, setAvatarBase64] = useState<string | null>(null);
+  const [isNewAvatar, setIsNewAvatar] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
   // Modals for Goal, Experience, Frequency
@@ -105,10 +107,13 @@ export default function EditProfileScreen() {
         allowsEditing: true,
         aspect: [1, 1],
         quality: 0.8,
+        base64: true,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         setAvatarUri(result.assets[0].uri);
+        setAvatarBase64(result.assets[0].base64 ?? null);
+        setIsNewAvatar(true);
       }
     } catch (e) {
       console.error('[EditProfile] Error picking image:', e);
@@ -131,10 +136,13 @@ export default function EditProfileScreen() {
         allowsEditing: true,
         aspect: [1, 1],
         quality: 0.8,
+        base64: true,
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         setAvatarUri(result.assets[0].uri);
+        setAvatarBase64(result.assets[0].base64 ?? null);
+        setIsNewAvatar(true);
       }
     } catch (e) {
       console.error('[EditProfile] Error capturing camera photo:', e);
@@ -173,9 +181,9 @@ export default function EditProfileScreen() {
     try {
       let finalAvatarPath: string | undefined = undefined;
 
-      // If user selected a local file, upload it to Supabase Storage 'avatars' (with local fallback)
-      if (avatarUri && !avatarUri.startsWith('http')) {
-        await profileService.uploadProfileAvatar(avatarUri);
+      // If user selected a new local file in this session, upload it to Supabase Storage 'avatars'
+      if (isNewAvatar && avatarUri && !avatarUri.startsWith('http')) {
+        await profileService.uploadProfileAvatar(avatarUri, avatarBase64 ?? undefined);
       }
 
       await profileService.updateProfile({
