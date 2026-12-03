@@ -38,6 +38,18 @@ async function readLocalAvatarUri(userId: string): Promise<string | null> {
 
 let inMemoryAthleteName = '';
 let inMemoryAvatarUrl: string | null = null;
+let inMemoryInitials = 'GX';
+let inMemoryFullProfile: AthleteProfile | null = null;
+
+export function computeProfileInitials(name?: string | null): string {
+  const cleaned = (name || '').trim();
+  if (!cleaned || cleaned === 'User' || cleaned === 'Athlete') return 'GX';
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase();
+}
 
 // Synchronously load cache if on web
 if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -123,17 +135,33 @@ export const profileService = {
   },
 
   /**
+   * Fast synchronous accessor for full cached profile
+   */
+  getCachedProfileSync(): AthleteProfile | null {
+    return inMemoryFullProfile;
+  },
+
+  /**
+   * Fast synchronous accessor for cached initials
+   */
+  getCachedInitials(): string {
+    return inMemoryInitials;
+  },
+
+  /**
    * Update the fast local memory + disk cache
    */
   setCachedProfile(name: string, avatarUrl: string | null = null) {
     const trimmed = name?.trim();
     if (!trimmed || trimmed === 'Athlete' || trimmed === 'User') return;
-    inMemoryAthleteName = trimmed;
+    inMemoryAthleteName = trimmed.split(/\s+/)[0];
+    inMemoryInitials = computeProfileInitials(trimmed);
     if (avatarUrl) inMemoryAvatarUrl = avatarUrl;
 
     const data = JSON.stringify({
       athleteName: inMemoryAthleteName,
       avatarUrl: inMemoryAvatarUrl,
+      initials: inMemoryInitials,
     });
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -167,30 +195,26 @@ export const profileService = {
       }
 
       // Map Supabase snake_case row to AthleteProfile domain object
-      const localUri = await readLocalAvatarUri(user.id);
-      let avatarUrl = localUri || DEFAULT_PROFILE.avatarUrl;
-      if (!avatarUrl && data.avatar_path) {
+      let avatarUrl: string | null = DEFAULT_PROFILE.avatarUrl ?? null;
+      if (data.avatar_path) {
         if (data.avatar_path.startsWith('http')) {
           avatarUrl = data.avatar_path;
         } else {
-          // Support both private and public 'avatars' buckets
-          const signed = await getSignedUrl('avatars', data.avatar_path, 60 * 60 * 24);
-          avatarUrl = signed || getPublicUrl('avatars', data.avatar_path);
+          // Bucket 'avatars' is public; fall back to signed URL if needed
+          avatarUrl = getPublicUrl('avatars', data.avatar_path) || (await getSignedUrl('avatars', data.avatar_path, 60 * 60 * 24));
         }
+      }
+      if (!avatarUrl) {
+        avatarUrl = (await readLocalAvatarUri(user.id)) || user.user_metadata?.avatar_url || user.user_metadata?.picture || null;
       }
 
       const displayName = data.display_name || user.user_metadata?.display_name || user.user_metadata?.full_name || 'User';
       const firstName = displayName.split(' ')[0];
       if (firstName && firstName !== 'User' && firstName !== 'Athlete') {
-        this.setCachedProfile(firstName, avatarUrl);
+        this.setCachedProfile(displayName, avatarUrl);
       }
 
-      const initials = (data.display_name || 'User')
-        .split(' ')
-        .map((n: string) => n[0])
-        .join('')
-        .slice(0, 2)
-        .toUpperCase();
+      const initials = computeProfileInitials(displayName);
 
       // Fetch dynamic PRs from database
       const { data: prData } = await supabase
@@ -244,7 +268,7 @@ export const profileService = {
         }
       }
 
-      return {
+      const resolvedProfile: AthleteProfile = {
         ...DEFAULT_PROFILE,
         id: data.id,
         fullName: data.display_name || DEFAULT_PROFILE.fullName,
@@ -278,6 +302,9 @@ export const profileService = {
           frequency: data.training_frequency || DEFAULT_PROFILE.trainingProgram.frequency,
         },
       };
+
+      inMemoryFullProfile = resolvedProfile;
+      return resolvedProfile;
     } catch (err) {
       console.warn('[ProfileService] Falling back to default profile:', err);
       return DEFAULT_PROFILE;
@@ -445,6 +472,31 @@ export const profileService = {
           .then(() => {});
       }
 
+      if (inMemoryFullProfile) {
+        inMemoryFullProfile = {
+          ...inMemoryFullProfile,
+          fullName: updates.fullName ?? inMemoryFullProfile.fullName,
+          username: updates.username ?? inMemoryFullProfile.username,
+          avatarUrl: inMemoryAvatarUrl ?? inMemoryFullProfile.avatarUrl,
+          initials: computeProfileInitials(updates.fullName ?? inMemoryFullProfile.fullName),
+          homeGym: {
+            ...inMemoryFullProfile.homeGym,
+            name: updates.homeGym ?? inMemoryFullProfile.homeGym.name,
+          },
+          vitals: {
+            ...inMemoryFullProfile.vitals,
+            heightCm: updates.height ?? inMemoryFullProfile.vitals.heightCm,
+            weightKg: updates.weight ?? inMemoryFullProfile.vitals.weightKg,
+          },
+          trainingProgram: {
+            ...inMemoryFullProfile.trainingProgram,
+            primaryObjective: updates.goal ?? inMemoryFullProfile.trainingProgram.primaryObjective,
+            experienceLevel: updates.experience ?? inMemoryFullProfile.trainingProgram.experienceLevel,
+            frequency: updates.frequency ?? inMemoryFullProfile.trainingProgram.frequency,
+          },
+        };
+      }
+
       return true;
     } catch (err) {
       console.error('[ProfileService] Unexpected error during updateProfile:', err);
@@ -453,43 +505,57 @@ export const profileService = {
   },
 
   /**
-   * Upload user avatar photo to Supabase Storage ('avatars' bucket)
+   * Upload user avatar photo to Supabase Storage ('avatars' bucket) and save path to profiles
    */
-  async uploadProfileAvatar(imageUri: string, base64?: string): Promise<string | null> {
+  async uploadProfileAvatar(
+    imageUri: string,
+    base64?: string
+  ): Promise<{ path: string | null; url: string | null; error?: string }> {
     try {
       const { data: { user } } = await supabase.auth.getUser();
-      const userId = user?.id || 'guest_user';
-
-      // Always persist local camera/gallery URI immediately so profile displays it right away
-      await saveLocalAvatarUri(userId, imageUri);
-      inMemoryAvatarUrl = imageUri;
-
-      const result = await uploadAvatar(userId, imageUri, base64);
-      if (!result) {
-        // Clear any stale broken remote avatar_path so localUri is used
-        if (user) {
-          await supabase
-            .from('profiles')
-            .update({ avatar_path: null, updated_at: new Date().toISOString() })
-            .eq('id', user.id);
-        }
-        return imageUri;
+      if (!user) {
+        await saveLocalAvatarUri('guest_user', imageUri);
+        inMemoryAvatarUrl = imageUri;
+        return { path: null, url: imageUri, error: 'Anda belum login. Foto hanya tersimpan lokal.' };
       }
 
-      if (user) {
-        await supabase
-          .from('profiles')
-          .update({ avatar_path: result.path, updated_at: new Date().toISOString() })
-          .eq('id', user.id);
+      const result = await uploadAvatar(user.id, imageUri, base64);
+      if (!result || !result.path || result.error) {
+        return {
+          path: null,
+          url: null,
+          error: result?.error || 'Gagal mengunggah foto ke Supabase Storage.',
+        };
       }
 
-      const signed = await getSignedUrl('avatars', result.path, 60 * 60 * 24);
-      const resolvedUrl = signed || result.publicUrl;
+      const resolvedUrl = result.publicUrl || getPublicUrl('avatars', result.path);
+      await saveLocalAvatarUri(user.id, resolvedUrl);
       inMemoryAvatarUrl = resolvedUrl;
-      return resolvedUrl;
-    } catch (err) {
+
+      // Persist avatar_path to profiles table immediately
+      const { error: dbError } = await supabase
+        .from('profiles')
+        .upsert({
+          id: user.id,
+          display_name:
+            user.user_metadata?.display_name ||
+            user.user_metadata?.full_name ||
+            inMemoryAthleteName ||
+            user.email?.split('@')[0] ||
+            'Athlete',
+          avatar_path: result.path,
+          updated_at: new Date().toISOString(),
+        });
+
+      if (dbError) {
+        console.error('[ProfileService] Failed to save avatar_path to profiles:', dbError.message);
+        return { path: result.path, url: resolvedUrl, error: dbError.message };
+      }
+
+      return { path: result.path, url: resolvedUrl };
+    } catch (err: any) {
       console.error('[ProfileService] Failed to upload avatar:', err);
-      return imageUri;
+      return { path: null, url: null, error: err?.message || 'Unexpected error uploading avatar' };
     }
   },
 };

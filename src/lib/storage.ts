@@ -182,8 +182,8 @@ export async function uploadAvatar(
   userId: string,
   localUri: string,
   base64?: string
-): Promise<{ path: string; publicUrl: string } | null> {
-  const ext = localUri.split('.').pop()?.toLowerCase() || 'jpg';
+): Promise<{ path: string; publicUrl: string; error?: string } | null> {
+  const ext = localUri.split('?')[0].split('.').pop()?.toLowerCase() || 'jpg';
   const cleanExt = ['jpg', 'jpeg', 'png', 'webp'].includes(ext) ? ext : 'jpg';
   const path = `${userId}/avatar_${Date.now()}.${cleanExt}`;
 
@@ -194,7 +194,11 @@ export async function uploadAvatar(
   });
 
   if (result.error || !result.url) {
-    return null;
+    return {
+      path: '',
+      publicUrl: '',
+      error: result.error?.message || 'Upload failed',
+    };
   }
 
   return {

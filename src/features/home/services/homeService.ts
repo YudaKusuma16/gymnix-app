@@ -15,6 +15,7 @@ export interface VolumeDay {
 export interface HomeDashboardData {
   athleteName: string;
   avatarUrl: string | null;
+  initials: string;
   activeSession: LocalWorkoutSessionRow | null;
   hasCustomSplit: boolean;
   todayWorkoutTitle: string;
@@ -35,6 +36,10 @@ export const homeService = {
         ? profile.fullName.split(' ')[0]
         : profileService.getCachedAthleteName() || '';
     const avatarUrl = profile.avatarUrl ?? profileService.getCachedAvatarUrl();
+    const initials =
+      profile.initials && profile.initials !== 'U'
+        ? profile.initials
+        : profileService.getCachedInitials();
 
     // 2. Active Session check (Resume Banner)
     const activeSession = workoutService.getActiveSession();
@@ -102,6 +107,7 @@ export const homeService = {
     return {
       athleteName,
       avatarUrl,
+      initials,
       activeSession,
       hasCustomSplit,
       todayWorkoutTitle,

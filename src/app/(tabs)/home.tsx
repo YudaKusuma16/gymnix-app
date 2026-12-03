@@ -1,5 +1,5 @@
 import { HomeDashboardData, homeService, VolumeDay } from '@/features/home/services/homeService';
-import { profileService } from '@/features/profile/services/profileService';
+import { computeProfileInitials, profileService } from '@/features/profile/services/profileService';
 import { supabase } from '@/lib/supabase';
 import * as Haptics from '@/utils/haptics';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,9 +24,11 @@ export default function HomeScreen() {
   const hasActiveWorkout = useHasActiveWorkout();
   const [activeDayIdx, setActiveDayIdx] = useState<number>((new Date().getDay() + 6) % 7);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
   const [dashboard, setDashboard] = useState<HomeDashboardData>(() => ({
     athleteName: profileService.getCachedAthleteName(),
     avatarUrl: profileService.getCachedAvatarUrl(),
+    initials: profileService.getCachedInitials(),
     activeSession: null,
     hasCustomSplit: false,
     todayWorkoutTitle: '',
@@ -59,11 +61,13 @@ export default function HomeScreen() {
 
         if (rawName) {
           const firstName = rawName.trim().split(' ')[0];
+          const initials = computeProfileInitials(rawName);
           const avatar = meta?.avatar_url || meta?.picture || null;
-          profileService.setCachedProfile(firstName, avatar);
+          profileService.setCachedProfile(rawName, avatar);
           setDashboard((prev) => ({
             ...prev,
             athleteName: prev.athleteName || firstName,
+            initials: prev.initials && prev.initials !== 'GX' ? prev.initials : initials,
             avatarUrl: prev.avatarUrl || avatar,
           }));
         }
@@ -136,18 +140,21 @@ export default function HomeScreen() {
             style={styles.avatarButton}
             accessibilityRole="button"
             accessibilityLabel="View profile">
-            {dashboard.avatarUrl ? (
+            {dashboard.avatarUrl && failedAvatarUrl !== dashboard.avatarUrl ? (
               <Image
                 source={{ uri: dashboard.avatarUrl }}
                 style={styles.avatarImage}
                 contentFit="cover"
+                onError={() => setFailedAvatarUrl(dashboard.avatarUrl)}
               />
             ) : (
-              <View style={[styles.avatarImage, styles.avatarFallback]}>
+              <LinearGradient
+                colors={['#24242A', '#121214']}
+                style={[styles.avatarImage, styles.avatarFallback]}>
                 <Text style={styles.avatarInitials}>
-                  {(dashboard.athleteName || 'GX').slice(0, 2).toUpperCase()}
+                  {dashboard.initials || (dashboard.athleteName || 'GX').slice(0, 2).toUpperCase()}
                 </Text>
-              </View>
+              </LinearGradient>
             )}
           </TouchableOpacity>
         </View>

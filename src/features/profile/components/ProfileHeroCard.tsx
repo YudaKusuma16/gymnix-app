@@ -60,7 +60,6 @@ export const ProfileHeroCard = React.memo(function ProfileHeroCard({
               <Text style={styles.avatarInitials}>{profile.initials}</Text>
             </LinearGradient>
           )}
-          <View style={styles.activeStatusDot} />
         </View>
 
         {/* Name and Handle Info */}
@@ -158,23 +157,21 @@ const styles = StyleSheet.create({
   avatarContainer: {
     width: 64,
     height: 64,
-    borderRadius: 20,
+    borderRadius: 32,
     borderWidth: 1.5,
     borderColor: '#2E2E36',
-    borderCurve: 'continuous',
     position: 'relative',
     overflow: 'hidden',
   },
   avatarImage: {
     width: '100%',
     height: '100%',
-    borderRadius: 18.5,
+    borderRadius: 32,
   },
   avatarBackground: {
     width: '100%',
     height: '100%',
-    borderRadius: 18.5,
-    borderCurve: 'continuous',
+    borderRadius: 32,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -183,18 +180,6 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: '900',
     letterSpacing: -0.5,
-  },
-  activeStatusDot: {
-    position: 'absolute',
-    bottom: -1,
-    right: -1,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: '#10B981',
-    borderWidth: 2.5,
-    borderColor: '#141414',
-    zIndex: 2,
   },
   infoCol: {
     flex: 1,

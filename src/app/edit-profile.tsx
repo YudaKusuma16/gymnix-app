@@ -16,26 +16,59 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
+import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import * as Haptics from '@/utils/haptics';
-import { profileService } from '@/features/profile/services/profileService';
+import { computeProfileInitials, profileService } from '@/features/profile/services/profileService';
 
 export default function EditProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
-  // Form states
-  const [fullName, setFullName] = useState('User');
-  const [username, setUsername] = useState('@user');
-  const [homeGym, setHomeGym] = useState('');
+  const cachedProfile = profileService.getCachedProfileSync();
+
+  // Form states (initialized synchronously from cached profile so frame 0 has data)
+  const [fullName, setFullName] = useState(
+    () => cachedProfile?.fullName || profileService.getCachedAthleteName() || ''
+  );
+  const [username, setUsername] = useState(() => cachedProfile?.username || '');
+  const [homeGym, setHomeGym] = useState(() =>
+    cachedProfile?.homeGym?.name && cachedProfile.homeGym.name !== 'No Gym Selected'
+      ? cachedProfile.homeGym.name
+      : ''
+  );
   const [bio, setBio] = useState('');
   const [gender, setGender] = useState<'Male' | 'Female'>('Male');
   const [age, setAge] = useState('');
-  const [height, setHeight] = useState('');
-  const [weight, setWeight] = useState('');
-  const [goal, setGoal] = useState('');
-  const [experience, setExperience] = useState('');
-  const [frequency, setFrequency] = useState('');
-  const [avatarUri, setAvatarUri] = useState<string | null>(null);
+  const [height, setHeight] = useState(() =>
+    cachedProfile?.vitals.heightCm && cachedProfile.vitals.heightCm > 0
+      ? cachedProfile.vitals.heightCm.toString()
+      : ''
+  );
+  const [weight, setWeight] = useState(() =>
+    cachedProfile?.vitals.weightKg && cachedProfile.vitals.weightKg > 0
+      ? cachedProfile.vitals.weightKg.toString()
+      : ''
+  );
+  const [goal, setGoal] = useState(() =>
+    cachedProfile?.trainingProgram.primaryObjective &&
+    cachedProfile.trainingProgram.primaryObjective !== '-'
+      ? cachedProfile.trainingProgram.primaryObjective
+      : ''
+  );
+  const [experience, setExperience] = useState(() =>
+    cachedProfile?.trainingProgram.experienceLevel &&
+    cachedProfile.trainingProgram.experienceLevel !== '-'
+      ? cachedProfile.trainingProgram.experienceLevel
+      : ''
+  );
+  const [frequency, setFrequency] = useState(() =>
+    cachedProfile?.trainingProgram.frequency && cachedProfile.trainingProgram.frequency !== '-'
+      ? cachedProfile.trainingProgram.frequency
+      : ''
+  );
+  const [avatarUri, setAvatarUri] = useState<string | null>(
+    () => cachedProfile?.avatarUrl ?? profileService.getCachedAvatarUrl()
+  );
   const [avatarBase64, setAvatarBase64] = useState<string | null>(null);
   const [isNewAvatar, setIsNewAvatar] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
@@ -91,6 +124,33 @@ export default function EditProfileScreen() {
     })();
   }, []);
 
+  const compressAvatarImage = async (
+    uri: string,
+    fallbackBase64?: string | null
+  ): Promise<{ uri: string; base64: string | null }> => {
+    try {
+      const manipulated = await manipulateAsync(
+        uri,
+        [{ resize: { width: 512 } }],
+        {
+          compress: 0.7,
+          format: SaveFormat.JPEG,
+          base64: true,
+        }
+      );
+      return {
+        uri: manipulated.uri || uri,
+        base64: manipulated.base64 ?? fallbackBase64 ?? null,
+      };
+    } catch (err) {
+      console.warn('[EditProfile] Image compression failed, using original:', err);
+      return {
+        uri,
+        base64: fallbackBase64 ?? null,
+      };
+    }
+  };
+
   const pickFromLibrary = async () => {
     try {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -111,8 +171,10 @@ export default function EditProfileScreen() {
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        setAvatarUri(result.assets[0].uri);
-        setAvatarBase64(result.assets[0].base64 ?? null);
+        const asset = result.assets[0];
+        const compressed = await compressAvatarImage(asset.uri, asset.base64);
+        setAvatarUri(compressed.uri);
+        setAvatarBase64(compressed.base64);
         setIsNewAvatar(true);
       }
     } catch (e) {
@@ -140,8 +202,10 @@ export default function EditProfileScreen() {
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        setAvatarUri(result.assets[0].uri);
-        setAvatarBase64(result.assets[0].base64 ?? null);
+        const asset = result.assets[0];
+        const compressed = await compressAvatarImage(asset.uri, asset.base64);
+        setAvatarUri(compressed.uri);
+        setAvatarBase64(compressed.base64);
         setIsNewAvatar(true);
       }
     } catch (e) {
@@ -180,13 +244,26 @@ export default function EditProfileScreen() {
     setIsSaving(true);
     try {
       let finalAvatarPath: string | undefined = undefined;
+      let resolvedAvatarUrl: string | null = avatarUri;
 
       // If user selected a new local file in this session, upload it to Supabase Storage 'avatars'
-      if (isNewAvatar && avatarUri && !avatarUri.startsWith('http')) {
-        await profileService.uploadProfileAvatar(avatarUri, avatarBase64 ?? undefined);
+      if (isNewAvatar && avatarUri && (!avatarUri.startsWith('http') || avatarUri.startsWith('blob:'))) {
+        const uploadRes = await profileService.uploadProfileAvatar(avatarUri, avatarBase64 ?? undefined);
+        if (uploadRes.error || !uploadRes.path) {
+          Alert.alert(
+            'Upload Foto Gagal',
+            uploadRes.error || 'Gagal menyimpan foto profil ke Supabase.'
+          );
+          setIsSaving(false);
+          return;
+        }
+        finalAvatarPath = uploadRes.path;
+        if (uploadRes.url) {
+          resolvedAvatarUrl = uploadRes.url;
+        }
       }
 
-      await profileService.updateProfile({
+      const updated = await profileService.updateProfile({
         fullName,
         username,
         homeGym,
@@ -200,11 +277,17 @@ export default function EditProfileScreen() {
         avatarPath: finalAvatarPath,
       });
 
+      if (!updated) {
+        Alert.alert('Gagal Menyimpan', 'Terjadi kesalahan saat menyimpan perubahan profil ke database.');
+        return;
+      }
+
+      profileService.setCachedProfile(fullName, resolvedAvatarUrl);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.back();
-    } catch (e) {
+    } catch (e: any) {
       console.error('[EditProfile] Save error:', e);
-      router.back();
+      Alert.alert('Gagal Menyimpan', e?.message || 'Terjadi kesalahan saat menyimpan profil.');
     } finally {
       setIsSaving(false);
     }
@@ -257,17 +340,17 @@ export default function EditProfileScreen() {
           <View className="items-center py-2 mb-4">
             <View className="relative w-20 h-20 mb-2">
               <View
-                className="w-full h-full rounded-2xl bg-[#141416] border-2 border-[#2E2E36] items-center justify-center overflow-hidden"
-                style={styles.cardBorder}>
+                className="w-full h-full rounded-full bg-[#141416] border-2 border-[#2E2E36] items-center justify-center overflow-hidden"
+                style={{ borderRadius: 40 }}>
                 {avatarUri ? (
                   <Image
                     source={{ uri: avatarUri }}
-                    style={{ width: '100%', height: '100%' }}
+                    style={{ width: '100%', height: '100%', borderRadius: 40 }}
                     contentFit="cover"
                   />
                 ) : (
                   <Text className="text-white text-2xl font-black">
-                    {fullName.slice(0, 2).toUpperCase()}
+                    {computeProfileInitials(fullName)}
                   </Text>
                 )}
               </View>
