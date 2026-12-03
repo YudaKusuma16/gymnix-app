@@ -7,7 +7,6 @@ import * as SystemUI from 'expo-system-ui';
 import { useEffect } from 'react';
 import { LogBox, Platform } from 'react-native';
 import * as Linking from 'expo-linking';
-import { supabase } from '@/lib/supabase';
 import { authService } from '@/features/auth/services/authService';
 import '../global.css';
 
@@ -34,40 +33,14 @@ export default function RootLayout() {
   }, [fontsLoaded, fontError]);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
+
     const handleUrl = async (url: string) => {
       if (!url) return;
-      const parsed = Linking.parse(url);
-      const code = parsed.queryParams?.code as string | undefined;
-      if (code) {
-        try {
-          const { data, error } = await supabase.auth.exchangeCodeForSession(code);
-          if (!error && data?.user) {
-            await authService.ensureProfileExists(data.user);
-          }
-        } catch (e) {
-          console.warn('[RootLayout] exchangeCode error:', e);
-        }
-        return;
-      }
-
-      if (url.includes('#')) {
-        const hash = url.split('#')[1];
-        const params = new URLSearchParams(hash);
-        const accessToken = params.get('access_token');
-        const refreshToken = params.get('refresh_token');
-        if (accessToken && refreshToken) {
-          try {
-            const { data, error } = await supabase.auth.setSession({
-              access_token: accessToken,
-              refresh_token: refreshToken,
-            });
-            if (!error && data?.user) {
-              await authService.ensureProfileExists(data.user);
-            }
-          } catch (e) {
-            console.warn('[RootLayout] setSession error:', e);
-          }
-        }
+      try {
+        await authService.handleAuthCallbackUrl(url);
+      } catch (e) {
+        console.warn('[RootLayout] Auth callback error:', e);
       }
     };
 
@@ -98,6 +71,7 @@ export default function RootLayout() {
           animation: stackAnimation,
         }}>
         <Stack.Screen name="index" options={{ animation: 'fade' }} />
+        <Stack.Screen name="auth/callback" options={{ animation: 'none' }} />
         <Stack.Screen name="(auth)" options={{ animation: stackAnimation }} />
         <Stack.Screen name="(onboarding)" options={{ animation: stackAnimation }} />
         <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />

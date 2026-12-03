@@ -8,6 +8,10 @@ import { AuthCredentials, SignUpCredentials } from '../types/auth.types';
 
 WebBrowser.maybeCompleteAuthSession();
 
+// Deduplicate concurrent OAuth callback handling between WebBrowser and Linking listeners
+let inFlightAuthUrl: string | null = null;
+let inFlightAuthPromise: Promise<any> | null = null;
+
 export function formatAuthError(error: any): string {
   if (!error) return 'Terjadi kesalahan. Silakan coba lagi.';
   const msg = error.message || String(error);
@@ -116,11 +120,81 @@ export const authService = {
   },
 
   /**
-   * Sign In with Google OAuth via WebBrowser and Deep Linking
+   * Handle an OAuth redirect URL (PKCE code or implicit grant tokens) once,
+   * deduplicating concurrent calls from WebBrowser and Linking listeners.
+   */
+  async handleAuthCallbackUrl(url: string) {
+    if (!url) return null;
+
+    if (inFlightAuthUrl === url && inFlightAuthPromise) {
+      return inFlightAuthPromise;
+    }
+
+    inFlightAuthUrl = url;
+    inFlightAuthPromise = (async () => {
+      const parsedUrl = Linking.parse(url);
+
+      // 1. Check for PKCE Authorization Code
+      const code = parsedUrl.queryParams?.code as string | undefined;
+      if (code) {
+        const { data: sessionData, error: sessionError } = await supabase.auth.exchangeCodeForSession(code);
+        if (sessionError) throw sessionError;
+        if (sessionData.user) {
+          await this.ensureProfileExists(sessionData.user);
+        }
+        return sessionData;
+      }
+
+      // 2. Check for Implicit Grant Tokens (in query params or hash fragment)
+      let accessToken = parsedUrl.queryParams?.access_token as string | undefined;
+      let refreshToken = parsedUrl.queryParams?.refresh_token as string | undefined;
+
+      if (!accessToken && url.includes('#')) {
+        const hash = url.split('#')[1];
+        const params = new URLSearchParams(hash);
+        accessToken = params.get('access_token') || undefined;
+        refreshToken = params.get('refresh_token') || undefined;
+      }
+
+      if (accessToken && refreshToken) {
+        const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        });
+        if (sessionError) throw sessionError;
+        if (sessionData.user) {
+          await this.ensureProfileExists(sessionData.user);
+        }
+        return sessionData;
+      }
+
+      return null;
+    })().finally(() => {
+      inFlightAuthUrl = null;
+      inFlightAuthPromise = null;
+    });
+
+    return inFlightAuthPromise;
+  },
+
+  /**
+   * Sign In with Google OAuth via WebBrowser and Deep Linking (native) or standard redirect (web)
    */
   async signInWithGoogle() {
     const redirectUrl = this.getRedirectUrl();
     console.log('[authService] Google OAuth redirectUrl:', redirectUrl);
+
+    if (Platform.OS === 'web') {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: redirectUrl,
+          skipBrowserRedirect: false,
+        },
+      });
+      if (error) throw error;
+      return null;
+    }
 
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
@@ -141,48 +215,11 @@ export const authService = {
 
     if (result.type === 'success' && result.url) {
       console.log('[authService] WebBrowser result url:', result.url);
-      const parsedUrl = Linking.parse(result.url);
-
-      // 1. Check for PKCE Authorization Code
-      const code = parsedUrl.queryParams?.code as string | undefined;
-      if (code) {
-        try {
-          const { data: sessionData, error: sessionError } = await supabase.auth.exchangeCodeForSession(code);
-          if (sessionError) throw sessionError;
-          if (sessionData.user) {
-            await this.ensureProfileExists(sessionData.user);
-          }
-          return sessionData;
-        } catch (exchangeErr) {
-          console.warn('[authService] exchangeCode error, checking if session was already set:', exchangeErr);
-        }
-      }
-
-      // 2. Check for Implicit Grant Tokens (in hash fragment or query params)
-      let accessToken = parsedUrl.queryParams?.access_token as string | undefined;
-      let refreshToken = parsedUrl.queryParams?.refresh_token as string | undefined;
-
-      if (!accessToken && result.url.includes('#')) {
-        const hash = result.url.split('#')[1];
-        const params = new URLSearchParams(hash);
-        accessToken = params.get('access_token') || undefined;
-        refreshToken = params.get('refresh_token') || undefined;
-      }
-
-      if (accessToken && refreshToken) {
-        try {
-          const { data: sessionData, error: sessionError } = await supabase.auth.setSession({
-            access_token: accessToken,
-            refresh_token: refreshToken,
-          });
-          if (sessionError) throw sessionError;
-          if (sessionData.user) {
-            await this.ensureProfileExists(sessionData.user);
-          }
-          return sessionData;
-        } catch (setErr) {
-          console.warn('[authService] setSession error:', setErr);
-        }
+      try {
+        const sessionData = await this.handleAuthCallbackUrl(result.url);
+        if (sessionData) return sessionData;
+      } catch (callbackErr) {
+        console.warn('[authService] callback handling error, checking active session:', callbackErr);
       }
     }
 
