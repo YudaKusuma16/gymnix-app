@@ -4,6 +4,8 @@ import {
   BackHandler,
   Dimensions,
   Easing,
+  KeyboardAvoidingView,
+  Platform,
   ScrollView,
   Text,
   TextInput,
@@ -12,10 +14,28 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
+import { ActionSheetModal } from '@/components/ui/ActionSheetModal';
+import {
+  WheelPickerModal,
+  WheelPickerOption,
+} from '@/components/ui/WheelPickerModal';
+import { exerciseService } from '@/features/exercises/services/exerciseService';
 import { useActiveWorkout } from '@/features/workout/hooks/useActiveWorkout';
 import { formatElapsedSeconds, formatRestSeconds } from '@/utils/formatters';
 import * as Haptics from '@/utils/haptics';
+
+const REST_WHEEL_OPTIONS: WheelPickerOption<number | null>[] = [
+  { label: 'Off', value: null },
+  ...Array.from({ length: 60 }, (_, idx) => {
+    const totalSeconds = (idx + 1) * 5;
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    const label = mins === 0 ? `${secs}s` : `${mins}min ${secs}s`;
+    return { label, value: totalSeconds };
+  }),
+];
 
 export default function WorkoutActiveScreen() {
   const router = useRouter();
@@ -25,24 +45,125 @@ export default function WorkoutActiveScreen() {
   const {
     workoutTitle,
     currentExerciseName,
-    exerciseTarget,
     elapsedSeconds,
     isSessionPaused,
     isTimerStarted,
-    restSeconds,
+    exerciseRestDurations,
+    exerciseRestRemaining,
+    activeRestExerciseKey,
+    setExerciseRestDuration,
+    adjustExerciseRest,
+    skipExerciseRest,
     getExerciseSets,
     nextExercises,
-    expandedNext,
-    setExpandedNext,
     toggleSetComplete,
     updateSetWeight,
     updateSetReps,
     addNewSet,
-    adjustRest,
+    removeSet,
     toggleSessionPause,
     handleFinishWorkout,
     handleCancelWorkout,
   } = useActiveWorkout();
+
+  // Independent minimize/maximize state per exercise (all expanded by default)
+  const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>({});
+  const [selectedSetMenu, setSelectedSetMenu] = useState<{
+    exerciseKey: string;
+    exerciseName: string;
+    setIndex: number;
+    setNumber: number;
+  } | null>(null);
+  const [restPickerTarget, setRestPickerTarget] = useState<{
+    exerciseKey: string;
+    exerciseName: string;
+  } | null>(null);
+  const [exerciseImageMap, setExerciseImageMap] = useState<
+    Record<string, string | null>
+  >(() => {
+    const map: Record<string, string | null> = {};
+    for (const ex of exerciseService.getCachedSync()) {
+      map[ex.name.toLowerCase()] = ex.images?.[0] ?? ex.gif_url ?? null;
+    }
+    return map;
+  });
+
+  useEffect(() => {
+    if (Object.keys(exerciseImageMap).length > 0) return;
+    let cancelled = false;
+    exerciseService
+      .getAll()
+      .then((list) => {
+        if (cancelled || !list.length) return;
+        const nextMap: Record<string, string | null> = {};
+        for (const ex of list) {
+          nextMap[ex.name.toLowerCase()] = ex.images?.[0] ?? ex.gif_url ?? null;
+        }
+        setExerciseImageMap(nextMap);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // Run once on mount if exercise cache wasn't warm yet
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const formatShortRest = (totalSeconds: number): string => {
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    if (mins === 0) return `${secs}s`;
+    if (secs === 0) return `${mins}min`;
+    return `${mins}min ${secs}s`;
+  };
+
+  const openRestPicker = (exerciseKey: string, exerciseName: string) => {
+    Haptics.selectionAsync();
+    setRestPickerTarget({ exerciseKey, exerciseName });
+  };
+
+  const toggleExerciseCollapse = (key: string) => {
+    Haptics.selectionAsync();
+    setCollapsedMap((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  };
+
+  const allExercises = [
+    { key: 'primary', name: currentExerciseName },
+    ...nextExercises.map((item) => ({ key: item.name, name: item.name })),
+  ];
+
+  // Live volume & set count strictly from checked (completed) sets of active exercises
+  const { totalCompletedVolume, totalCompletedSets } = allExercises.reduce(
+    (acc, ex) => {
+      const exSets = getExerciseSets(ex.key);
+      for (const s of exSets) {
+        if (s.completed) {
+          acc.totalCompletedSets += 1;
+          acc.totalCompletedVolume +=
+            (parseFloat(s.weight) || 0) * (parseInt(s.reps, 10) || 0);
+        }
+      }
+      return acc;
+    },
+    { totalCompletedVolume: 0, totalCompletedSets: 0 }
+  );
+
+  const formattedVolume = Number.isInteger(totalCompletedVolume)
+    ? totalCompletedVolume.toLocaleString()
+    : Number(totalCompletedVolume.toFixed(1)).toLocaleString();
+
+  const activeRestKey =
+    activeRestExerciseKey && (exerciseRestRemaining[activeRestExerciseKey] ?? 0) > 0
+      ? activeRestExerciseKey
+      : (Object.keys(exerciseRestRemaining).find(
+          (k) => (exerciseRestRemaining[k] ?? 0) > 0
+        ) ?? null);
+  const activeRestSeconds = activeRestKey
+    ? (exerciseRestRemaining[activeRestKey] ?? 0)
+    : 0;
 
   const SCREEN_HEIGHT = Dimensions.get('window').height;
   const [translateY] = useState(() => new Animated.Value(SCREEN_HEIGHT));
@@ -84,120 +205,152 @@ export default function WorkoutActiveScreen() {
   }, [handleDismiss]);
 
   // Render a precise, un-hovered workout log table for any exercise
-  const renderExerciseLogTable = (exerciseKey: string) => {
+  const renderExerciseLogTable = (exerciseKey: string, exerciseName: string) => {
     const currentSets = getExerciseSets(exerciseKey);
 
     return (
       <View className="bg-[#0A0A0A] border border-[#1F1F1F] rounded-xl overflow-hidden mb-4">
         {/* Table Header */}
         <View className="flex-row items-center bg-[#121212] px-3 py-2.5 border-b border-[#1F1F1F]">
-          <Text className="w-10 text-center text-[#71717A] text-[10px] font-bold tracking-wider">
+          <Text className="w-9 text-center text-[#71717A] text-[10px] font-bold tracking-wider">
             SET
           </Text>
           <Text className="flex-1 text-center text-[#71717A] text-[10px] font-bold tracking-wider">
             PREV
           </Text>
-          <Text className="w-[72px] text-center text-[#71717A] text-[10px] font-bold tracking-wider">
-            KG
-          </Text>
-          <Text className="w-[72px] text-center text-[#71717A] text-[10px] font-bold tracking-wider">
-            REPS
-          </Text>
-          <Text className="w-12 text-center text-[#71717A] text-[10px] font-bold tracking-wider">
-            LOG
-          </Text>
+          <View className="flex-row items-center gap-3">
+            <Text className="w-12 text-center text-[#71717A] text-[10px] font-bold tracking-wider">
+              KG
+            </Text>
+            <Text className="w-12 text-center text-[#71717A] text-[10px] font-bold tracking-wider">
+              REPS
+            </Text>
+            <Text className="w-9 text-center text-[#71717A] text-[10px] font-bold tracking-wider">
+              LOG
+            </Text>
+          </View>
         </View>
 
         {/* Table Rows */}
-        {currentSets.map((item, index) => (
+        {currentSets.map((item, index) => {
+          const canLogSet =
+            (parseFloat(item.weight) || 0) > 0 &&
+            (parseInt(item.reps, 10) || 0) > 0;
+
+          return (
           <View
             key={item.setNumber}
-            className="flex-row items-center px-3 py-2.5 border-t border-[#1F1F1F] bg-[#0A0A0A]">
-            {/* Set number */}
-            <Text className="w-10 text-center text-xs font-bold text-[#71717A]">
-              {item.setNumber}
-            </Text>
+            className="flex-row items-center px-3 py-2 bg-[#0A0A0A]">
+            {/* Set number (tap to open slide-up Remove Set menu) */}
+            <View className="w-9 items-center justify-center">
+              <TouchableOpacity
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setSelectedSetMenu({
+                    exerciseKey,
+                    exerciseName,
+                    setIndex: index,
+                    setNumber: item.setNumber,
+                  });
+                }}
+                activeOpacity={0.7}
+                style={{ width: 36, height: 36 }}
+                className="rounded-xl bg-black border border-[#27272A] items-center justify-center">
+                <Text className="text-center text-[13px] font-bold text-[#D4D4D8]">
+                  {item.setNumber}
+                </Text>
+              </TouchableOpacity>
+            </View>
 
             {/* Previous reference */}
-            <Text className="flex-1 text-center text-xs text-[#71717A]">
+            <Text className="flex-1 text-center text-[13px] font-medium text-[#A1A1AA]">
               {item.prev}
             </Text>
 
-            {/* Weight Input */}
-            <View className="w-[72px] items-center justify-center">
-              <TextInput
-                value={item.weight}
-                onChangeText={(val) => updateSetWeight(exerciseKey, index, val)}
-                placeholder="0"
-                placeholderTextColor="#52525B"
-                keyboardType="numeric"
-                textAlignVertical="center"
-                style={{
-                  height: 38,
-                  width: 64,
-                  padding: 0,
-                  paddingVertical: 0,
-                  paddingHorizontal: 0,
-                  textAlign: 'center',
-                  textAlignVertical: 'center',
-                  fontSize: 14,
-                  fontWeight: '700',
-                  color: '#FFFFFF',
-                }}
-                className="rounded-lg bg-[#121212] border border-[#1F1F1F]"
-              />
-            </View>
-
-            {/* Reps Input */}
-            <View className="w-[72px] items-center justify-center">
-              <TextInput
-                value={item.reps}
-                onChangeText={(val) => updateSetReps(exerciseKey, index, val)}
-                placeholder="0"
-                placeholderTextColor="#52525B"
-                keyboardType="numeric"
-                textAlignVertical="center"
-                style={{
-                  height: 38,
-                  width: 64,
-                  padding: 0,
-                  paddingVertical: 0,
-                  paddingHorizontal: 0,
-                  textAlign: 'center',
-                  textAlignVertical: 'center',
-                  fontSize: 14,
-                  fontWeight: '700',
-                  color: '#FFFFFF',
-                }}
-                className="rounded-lg bg-[#121212] border border-[#1F1F1F]"
-              />
-            </View>
-
-            {/* Log Button */}
-            <View className="w-12 items-center justify-center">
-              <TouchableOpacity
-                onPress={() => toggleSetComplete(exerciseKey, index)}
-                activeOpacity={0.7}
-                className={`w-9 h-9 rounded-lg items-center justify-center border ${
-                  item.completed
-                    ? 'bg-[#BE3144] border-[#BE3144]'
-                    : 'bg-[#121212] border-[#27272A]'
-                }`}>
-                <Ionicons
-                  name="checkmark"
-                  size={16}
-                  color={item.completed ? '#FFFFFF' : '#71717A'}
+            <View className="flex-row items-center gap-3">
+              {/* Weight Input */}
+              <View className="w-12 items-center justify-center">
+                <TextInput
+                  value={item.weight}
+                  onChangeText={(val) => updateSetWeight(exerciseKey, index, val)}
+                  placeholder="0"
+                  placeholderTextColor="#52525B"
+                  keyboardType="numeric"
+                  textAlignVertical="center"
+                  style={{
+                    height: 36,
+                    width: 48,
+                    padding: 0,
+                    paddingVertical: 0,
+                    paddingHorizontal: 0,
+                    textAlign: 'center',
+                    textAlignVertical: 'center',
+                    fontSize: 13,
+                    fontWeight: '700',
+                    color: '#FFFFFF',
+                    backgroundColor: '#000000',
+                  }}
+                  className="rounded-xl bg-black border border-[#27272A]"
                 />
-              </TouchableOpacity>
+              </View>
+
+              {/* Reps Input */}
+              <View className="w-12 items-center justify-center">
+                <TextInput
+                  value={item.reps}
+                  onChangeText={(val) => updateSetReps(exerciseKey, index, val)}
+                  placeholder="0"
+                  placeholderTextColor="#52525B"
+                  keyboardType="numeric"
+                  textAlignVertical="center"
+                  style={{
+                    height: 36,
+                    width: 48,
+                    padding: 0,
+                    paddingVertical: 0,
+                    paddingHorizontal: 0,
+                    textAlign: 'center',
+                    textAlignVertical: 'center',
+                    fontSize: 13,
+                    fontWeight: '700',
+                    color: '#FFFFFF',
+                    backgroundColor: '#000000',
+                  }}
+                  className="rounded-xl bg-black border border-[#27272A]"
+                />
+              </View>
+
+              {/* Log Button */}
+              <View className="w-9 items-center justify-center">
+                <TouchableOpacity
+                  onPress={() => toggleSetComplete(exerciseKey, index)}
+                  disabled={!canLogSet && !item.completed}
+                  activeOpacity={0.7}
+                  style={{ width: 36, height: 36 }}
+                  className={`rounded-xl items-center justify-center border ${
+                    item.completed
+                      ? 'bg-[#BE3144] border-[#BE3144]'
+                      : canLogSet
+                      ? 'bg-[#121212] border-[#27272A]'
+                      : 'bg-[#121212] border-[#27272A] opacity-45'
+                  }`}>
+                  <Ionicons
+                    name="checkmark"
+                    size={16}
+                    color={item.completed ? '#FFFFFF' : '#71717A'}
+                  />
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
-        ))}
+          );
+        })}
 
         {/* Add Set Button */}
         <TouchableOpacity
           onPress={() => addNewSet(exerciseKey)}
           activeOpacity={0.7}
-          className="flex-row items-center justify-center py-2.5 bg-[#121212] border-t border-[#1F1F1F]">
+          className="flex-row items-center justify-center py-2.5 bg-black border-t border-[#1F1F1F]">
           <Ionicons name="add" size={16} color="#BE3144" />
           <Text className="text-[#BE3144] text-xs font-bold ml-1">Add Set</Text>
         </TouchableOpacity>
@@ -233,22 +386,27 @@ export default function WorkoutActiveScreen() {
         <View className="w-9" />
       </View>
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{
-          paddingHorizontal: 16,
-          paddingTop: 16,
-          paddingBottom: 28,
-        }}
-        className="flex-1">
-        {/* 2. Dual Timers Strip */}
-        <View className="bg-[#0A0A0C] border border-[#1F1F24] rounded-2xl p-3.5 flex-row items-center justify-between mb-4">
-          {/* Total Elapsed (tap to start or pause) */}
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        style={{ flex: 1 }}>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
+          contentContainerStyle={{
+            paddingHorizontal: 16,
+            paddingTop: 16,
+            paddingBottom: 28,
+          }}
+          className="flex-1">
+        {/* 2. Top Metrics Row (no card wrapper, centered values, bottom divider) */}
+        <View className="flex-row items-center justify-between pb-4 mb-5 border-b border-[#1F1F1F]">
           <TouchableOpacity
             activeOpacity={0.75}
-            onPress={toggleSessionPause}>
-            <View className="flex-row items-center gap-1.5 mb-0.5">
-              <Text className="text-[#71717A] text-[10px] font-extrabold tracking-wider uppercase">
+            onPress={toggleSessionPause}
+            className="flex-1 items-center">
+            <View className="flex-row items-center justify-center gap-1.5 mb-0.5">
+              <Text className="text-[#71717A] text-[10px] font-extrabold tracking-wider uppercase text-center">
                 TOTAL TIME
               </Text>
               {isSessionPaused ? (
@@ -258,7 +416,7 @@ export default function WorkoutActiveScreen() {
               ) : null}
             </View>
             <Text
-              className={`text-xl font-black font-mono ${
+              className={`text-xl font-black font-mono text-center ${
                 !isTimerStarted
                   ? 'text-[#71717A]'
                   : isSessionPaused
@@ -269,96 +427,129 @@ export default function WorkoutActiveScreen() {
             </Text>
           </TouchableOpacity>
 
-          <View className="w-[1px] h-8 bg-[#1F1F24]" />
-
-          {/* Rest Countdown */}
-          <View>
-            <Text className="text-[#71717A] text-[10px] font-extrabold tracking-wider uppercase mb-0.5">
-              REST TIMER
+          <View className="flex-1 items-center">
+            <Text className="text-[#71717A] text-[10px] font-extrabold tracking-wider uppercase text-center mb-0.5">
+              VOLUME
             </Text>
-            <View className="flex-row items-center gap-2">
-              <Text className="text-[#BE3144] text-xl font-black font-mono">
-                {formatRestSeconds(restSeconds)}
-              </Text>
-              <View className="flex-row items-center gap-1.5">
+            <Text className="text-white text-xl font-black font-mono text-center">
+              {formattedVolume} kg
+            </Text>
+          </View>
+
+          <View className="flex-1 items-center">
+            <Text className="text-[#71717A] text-[10px] font-extrabold tracking-wider uppercase text-center mb-0.5">
+              SETS
+            </Text>
+            <Text className="text-white text-xl font-black font-mono text-center">
+              {totalCompletedSets}
+            </Text>
+          </View>
+        </View>
+
+        {/* 3. Unified Exercise List (same Exercise 1 model + independent minimize/maximize + per-exercise rest timer) */}
+        {allExercises.map((exercise, index) => {
+          const isExpanded = !collapsedMap[exercise.key];
+          const configuredRest = exerciseRestDurations[exercise.key] ?? null;
+          const remainingRest = exerciseRestRemaining[exercise.key] ?? 0;
+          const imageUrl = exerciseImageMap[exercise.name.toLowerCase()] ?? null;
+
+          return (
+            <View key={`${exercise.key}-${index}`} className="mb-4">
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => toggleExerciseCollapse(exercise.key)}
+                className="flex-row items-center justify-between">
+                <View className="flex-row items-center flex-1 pr-3">
+                  <View className="w-11 h-11 rounded-xl bg-[#141416] border border-[#222226] items-center justify-center overflow-hidden mr-3">
+                    {imageUrl ? (
+                      <Image
+                        source={{ uri: imageUrl }}
+                        style={{ width: '100%', height: '100%' }}
+                        contentFit="cover"
+                        autoplay={false}
+                      />
+                    ) : (
+                      <Ionicons name="barbell-outline" size={20} color="#BE3144" />
+                    )}
+                  </View>
+                  <Text className="flex-1 text-white text-xl font-bold tracking-tight">
+                    {exercise.name}
+                  </Text>
+                </View>
+                <Ionicons
+                  name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                  size={20}
+                  color="#A1A1AA"
+                />
+              </TouchableOpacity>
+
+              {/* Per-Exercise Stopwatch Rest Timer Button (below exercise name) */}
+              <View className="flex-row items-center mt-2 mb-3">
                 <TouchableOpacity
-                  onPress={() => adjustRest(30)}
-                  activeOpacity={0.7}
-                  className="bg-[#141418] border border-[#27272A] px-2 py-1 rounded-lg">
-                  <Text className="text-white text-[11px] font-bold">+30s</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => adjustRest(-restSeconds)}
-                  activeOpacity={0.7}
-                  className="bg-[#141418] border border-[#27272A] px-2 py-1 rounded-lg">
-                  <Text className="text-white text-[11px] font-bold">Skip</Text>
+                  activeOpacity={0.75}
+                  onPress={() => openRestPicker(exercise.key, exercise.name)}
+                  className={`flex-row items-center gap-1.5 px-3 py-1.5 rounded-xl border ${
+                    remainingRest > 0
+                      ? 'bg-[#BE3144]/15 border-[#BE3144]/50'
+                      : configuredRest
+                      ? 'bg-[#121216] border-[#27272A]'
+                      : 'bg-[#0A0A0C] border-[#1F1F24]'
+                  }`}>
+                  <Ionicons
+                    name="stopwatch-outline"
+                    size={17}
+                    color={
+                      remainingRest > 0 || configuredRest ? '#BE3144' : '#A1A1AA'
+                    }
+                  />
+                  <Text
+                    className={`text-xs font-bold ${
+                      remainingRest > 0
+                        ? 'text-[#BE3144]'
+                        : configuredRest
+                        ? 'text-white'
+                        : 'text-[#A1A1AA]'
+                    }`}>
+                    {configuredRest ? `: ${formatShortRest(configuredRest)}` : ': Off'}
+                  </Text>
                 </TouchableOpacity>
               </View>
+
+              {isExpanded && renderExerciseLogTable(exercise.key, exercise.name)}
             </View>
-          </View>
-        </View>
-
-        {/* 3. Exercise Details Header */}
-        <View className="mb-4">
-          <Text className="text-[#71717A] text-xs font-semibold tracking-wider uppercase mb-1">
-            EXERCISE 1
-          </Text>
-          <Text className="text-white text-xl font-bold tracking-tight mb-1">
-            {currentExerciseName}
-          </Text>
-          <Text className="text-[#71717A] text-[13px]">
-            {exerciseTarget}
-          </Text>
-        </View>
-
-        {/* 4. Set Logger Table for Primary Exercise */}
-        {renderExerciseLogTable('primary')}
-
-        {/* 5. Up Next In Session Accordion */}
-        {nextExercises.length > 0 && (
-          <View className="mb-6">
-            <Text className="text-[#71717A] text-xs font-semibold tracking-wider uppercase mb-3">
-              UP NEXT IN SESSION ({nextExercises.length})
-            </Text>
-
-            {nextExercises.map((item) => {
-              const isExpanded = expandedNext === item.id;
-
-              return (
-                <View
-                  key={item.id}
-                  className="bg-[#0A0A0A] border border-[#1F1F1F] rounded-xl mb-2.5 overflow-hidden">
-                  <TouchableOpacity
-                    activeOpacity={0.7}
-                    onPress={() => setExpandedNext(isExpanded ? null : item.id)}
-                    className="flex-row items-center justify-between p-3.5">
-                    <View className="flex-1 pr-2">
-                      <Text className="text-white font-bold text-sm">
-                        {item.name}
-                      </Text>
-                      <Text className="text-[#71717A] text-xs mt-0.5">
-                        {item.setsCount || item.target}
-                      </Text>
-                    </View>
-                    <Ionicons
-                      name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                      size={18}
-                      color="#71717A"
-                    />
-                  </TouchableOpacity>
-
-                  {/* Expanded Workout Log for this exercise */}
-                  {isExpanded && (
-                    <View className="px-3 pb-3 pt-1 border-t border-[#1F1F1F]/60">
-                      {renderExerciseLogTable(item.name)}
-                    </View>
-                  )}
-                </View>
-              );
-            })}
-          </View>
-        )}
+          );
+        })}
       </ScrollView>
+
+      {/* Dedicated Bottom Rest Timer Countdown Bar */}
+      {activeRestKey && activeRestSeconds > 0 && (
+        <View className="px-4 py-3 bg-[#111114] border-t border-[#222228] flex-row items-center gap-2.5">
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={() => adjustExerciseRest(activeRestKey, -10)}
+            className="h-9 min-w-[54px] px-3 bg-[#1A1A20] border border-[#27272A] rounded-xl items-center justify-center">
+            <Text className="text-white text-xs font-extrabold">-10</Text>
+          </TouchableOpacity>
+
+          <Text className="flex-1 text-white text-xl font-black font-mono text-center">
+            {formatRestSeconds(activeRestSeconds)}
+          </Text>
+
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={() => adjustExerciseRest(activeRestKey, 10)}
+            className="h-9 min-w-[54px] px-3 bg-[#1A1A20] border border-[#27272A] rounded-xl items-center justify-center">
+            <Text className="text-white text-xs font-extrabold">+10</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => skipExerciseRest(activeRestKey)}
+            className="h-9 px-5 bg-[#BE3144] rounded-xl items-center justify-center">
+            <Text className="text-white text-xs font-extrabold">Skip</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Static Bottom Actions Bar */}
       <View
@@ -368,16 +559,15 @@ export default function WorkoutActiveScreen() {
         className="px-4 pt-3 bg-[#0A0A0C] border-t border-[#1F1F24] flex-row items-center gap-3">
         <TouchableOpacity
           onPress={handleCancelWorkout}
-          activeOpacity={0.75}
-          className="flex-1 h-12 items-center justify-center bg-[#141416] border border-[#27272A] rounded-xl">
+          activeOpacity={0.85}
+          className="flex-1 h-12 items-center justify-center bg-[#BE3144] rounded-xl shadow-lg active:bg-[#A32837]">
           <Ionicons name="trash-outline" size={20} color="#FFFFFF" />
         </TouchableOpacity>
 
         <TouchableOpacity
           onPress={toggleSessionPause}
           activeOpacity={0.75}
-          style={{ backgroundColor: '#10B981' }}
-          className="flex-1 h-12 items-center justify-center rounded-xl shadow-lg">
+          className="flex-1 h-12 items-center justify-center bg-[#141416] border border-[#27272A] rounded-xl">
           <Ionicons
             name={isTimerStarted && !isSessionPaused ? 'pause' : 'play'}
             size={20}
@@ -388,10 +578,54 @@ export default function WorkoutActiveScreen() {
         <TouchableOpacity
           onPress={handleFinishWorkout}
           activeOpacity={0.85}
-          className="flex-1 h-12 items-center justify-center bg-[#BE3144] rounded-xl shadow-lg active:bg-[#A32837]">
+          style={{ backgroundColor: '#10B981' }}
+          className="flex-1 h-12 items-center justify-center rounded-xl shadow-lg">
           <Ionicons name="checkmark" size={22} color="#FFFFFF" />
         </TouchableOpacity>
       </View>
+      </KeyboardAvoidingView>
+
+      {/* Slide-Up Bottom Sheet for Set Actions (Remove Set) */}
+      <ActionSheetModal
+        visible={selectedSetMenu !== null}
+        title={
+          selectedSetMenu
+            ? `${selectedSetMenu.exerciseName} • Set ${selectedSetMenu.setNumber}`
+            : undefined
+        }
+        onClose={() => setSelectedSetMenu(null)}
+        items={[
+          {
+            label: 'Remove Set',
+            icon: 'close',
+            destructive: true,
+            onPress: () => {
+              if (selectedSetMenu) {
+                removeSet(selectedSetMenu.exerciseKey, selectedSetMenu.setIndex);
+              }
+            },
+          },
+        ]}
+      />
+      {/* Reusable Slide-Up Wheel Picker for Per-Exercise Rest Timer */}
+      <WheelPickerModal
+        visible={restPickerTarget !== null}
+        title="Rest Timer"
+        subtitle={restPickerTarget?.exerciseName}
+        options={REST_WHEEL_OPTIONS}
+        selectedValue={
+          restPickerTarget
+            ? (exerciseRestDurations[restPickerTarget.exerciseKey] ?? null)
+            : null
+        }
+        onConfirm={(seconds) => {
+          if (restPickerTarget) {
+            setExerciseRestDuration(restPickerTarget.exerciseKey, seconds);
+          }
+        }}
+        onClose={() => setRestPickerTarget(null)}
+        confirmLabel="Done"
+      />
         </SafeAreaView>
       </Animated.View>
     </View>

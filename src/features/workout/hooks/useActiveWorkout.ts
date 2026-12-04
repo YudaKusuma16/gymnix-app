@@ -48,15 +48,20 @@ export function useActiveWorkout() {
     return workoutService.isSessionPaused();
   });
 
-  // Rest interval countdown timer (starts at 90s, inactive initially)
-  const [restSeconds, setRestSeconds] = useState(90);
-  const [isRestActive, setIsRestActive] = useState(false);
+  // Per-exercise rest timer state (default: null = OFF for every exercise)
+  const [exerciseRestDurations, setExerciseRestDurations] = useState<
+    Record<string, number | null>
+  >({});
+  const [exerciseRestRemaining, setExerciseRestRemaining] = useState<
+    Record<string, number>
+  >({});
+  const [activeRestExerciseKey, setActiveRestExerciseKey] = useState<
+    string | null
+  >(null);
 
-  // Default initial sets generator
+  // Default initial sets generator (1 set initially per exercise)
   const createDefaultSets = (): SetRecord[] => [
     { setNumber: 1, prev: '-', weight: '', reps: '', completed: false },
-    { setNumber: 2, prev: '-', weight: '', reps: '', completed: false },
-    { setNumber: 3, prev: '-', weight: '', reps: '', completed: false },
   ];
 
   // Per-exercise sets state - keyed by exercise name or 'primary' (restores saved sets synchronously)
@@ -89,11 +94,7 @@ export function useActiveWorkout() {
 
   // Getter for an exercise's set list
   const getExerciseSets = (key: string = 'primary'): SetRecord[] => {
-    return exerciseSets[key] || [
-      { setNumber: 1, prev: '-', weight: '', reps: '', completed: false },
-      { setNumber: 2, prev: '-', weight: '', reps: '', completed: false },
-      { setNumber: 3, prev: '-', weight: '', reps: '', completed: false },
-    ];
+    return exerciseSets[key] || createDefaultSets();
   };
 
   const sets = getExerciseSets('primary');
@@ -212,20 +213,34 @@ export function useActiveWorkout() {
     return () => clearInterval(interval);
   }, [isTimerStarted, isSessionPaused]);
 
-  // Rest countdown ticker
+  // Per-exercise rest countdown ticker
+  const hasActiveRestCountdown = Object.values(exerciseRestRemaining).some(
+    (sec) => sec > 0
+  );
+
   useEffect(() => {
-    if (!isRestActive || restSeconds <= 0) return;
+    if (!hasActiveRestCountdown) return;
     const interval = setInterval(() => {
-      setRestSeconds((prev) => {
-        if (prev <= 1) {
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-          return 0;
+      setExerciseRestRemaining((prev) => {
+        let changed = false;
+        const next: Record<string, number> = {};
+        for (const [key, sec] of Object.entries(prev)) {
+          if (sec > 1) {
+            next[key] = sec - 1;
+            changed = true;
+          } else if (sec === 1) {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            next[key] = 0;
+            changed = true;
+          } else {
+            next[key] = 0;
+          }
         }
-        return prev - 1;
+        return changed ? next : prev;
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [isRestActive, restSeconds]);
+  }, [hasActiveRestCountdown]);
 
   const toggleSetComplete = (keyOrIndex: string | number, setIndex?: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -237,6 +252,14 @@ export function useActiveWorkout() {
     if (!targetItem) return;
 
     const targetState = !targetItem.completed;
+    const weightVal = parseFloat(targetItem.weight) || 0;
+    const repsVal = parseInt(targetItem.reps, 10) || 0;
+
+    if (targetState && (weightVal <= 0 || repsVal <= 0)) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      return;
+    }
+
     const nextList = [...currentList];
     nextList[idx] = { ...targetItem, completed: targetState };
 
@@ -257,8 +280,14 @@ export function useActiveWorkout() {
     }
 
     if (targetState) {
-      setRestSeconds(90);
-      setIsRestActive(true);
+      const configuredDuration = exerciseRestDurations[exerciseKey];
+      if (configuredDuration && configuredDuration > 0) {
+        setExerciseRestRemaining((prev) => ({
+          ...prev,
+          [exerciseKey]: configuredDuration,
+        }));
+        setActiveRestExerciseKey(exerciseKey);
+      }
     }
   };
 
@@ -275,8 +304,12 @@ export function useActiveWorkout() {
     const targetItem = currentList[idx];
     if (!targetItem) return;
 
+    const weightVal = parseFloat(weight) || 0;
+    const repsVal = parseInt(targetItem.reps, 10) || 0;
+    const nextCompleted = weightVal > 0 && repsVal > 0 ? targetItem.completed : false;
+
     const nextList = [...currentList];
-    nextList[idx] = { ...targetItem, weight };
+    nextList[idx] = { ...targetItem, weight, completed: nextCompleted };
     setExerciseSets((prevMap) => ({
       ...prevMap,
       [exerciseKey]: nextList,
@@ -287,9 +320,9 @@ export function useActiveWorkout() {
         setId: `${sessionId}_${exerciseKey}_set_${targetItem.setNumber}`,
         logId: `${sessionId}_log_${exerciseKey}`,
         setNumber: targetItem.setNumber,
-        weightKg: parseFloat(weight) || 0,
-        reps: parseInt(targetItem.reps, 10) || 0,
-        completed: targetItem.completed,
+        weightKg: weightVal,
+        reps: repsVal,
+        completed: nextCompleted,
       });
     }
   };
@@ -307,8 +340,12 @@ export function useActiveWorkout() {
     const targetItem = currentList[idx];
     if (!targetItem) return;
 
+    const weightVal = parseFloat(targetItem.weight) || 0;
+    const repsVal = parseInt(reps, 10) || 0;
+    const nextCompleted = weightVal > 0 && repsVal > 0 ? targetItem.completed : false;
+
     const nextList = [...currentList];
-    nextList[idx] = { ...targetItem, reps };
+    nextList[idx] = { ...targetItem, reps, completed: nextCompleted };
     setExerciseSets((prevMap) => ({
       ...prevMap,
       [exerciseKey]: nextList,
@@ -319,9 +356,9 @@ export function useActiveWorkout() {
         setId: `${sessionId}_${exerciseKey}_set_${targetItem.setNumber}`,
         logId: `${sessionId}_log_${exerciseKey}`,
         setNumber: targetItem.setNumber,
-        weightKg: parseFloat(targetItem.weight) || 0,
-        reps: parseInt(reps, 10) || 0,
-        completed: targetItem.completed,
+        weightKg: weightVal,
+        reps: repsVal,
+        completed: nextCompleted,
       });
     }
   };
@@ -353,7 +390,6 @@ export function useActiveWorkout() {
 
     setExerciseSets((prevMap) => {
       const currentList = prevMap[exerciseKey] || createDefaultSets();
-      if (currentList.length <= 1) return prevMap;
       const nextList = currentList
         .filter((_, i) => i !== idx)
         .map((s, i) => ({ ...s, setNumber: i + 1 }));
@@ -361,20 +397,43 @@ export function useActiveWorkout() {
     });
   };
 
-  const toggleRestTimer = () => {
+  const setExerciseRestDuration = (
+    exerciseKey: string,
+    durationSeconds: number | null
+  ) => {
     Haptics.selectionAsync();
-    setIsRestActive((prev) => !prev);
+    const normalized =
+      durationSeconds && durationSeconds > 0 ? durationSeconds : null;
+    setExerciseRestDurations((prev) => ({
+      ...prev,
+      [exerciseKey]: normalized,
+    }));
+    if (!normalized) {
+      setExerciseRestRemaining((prev) => ({
+        ...prev,
+        [exerciseKey]: 0,
+      }));
+    }
   };
 
-  const adjustRest = (amount: number) => {
+  const skipExerciseRest = (exerciseKey: string) => {
     Haptics.selectionAsync();
-    setRestSeconds((prev) => Math.max(0, prev + amount));
+    setExerciseRestRemaining((prev) => ({
+      ...prev,
+      [exerciseKey]: 0,
+    }));
+    setActiveRestExerciseKey((prev) => (prev === exerciseKey ? null : prev));
   };
 
-  const resetRestTimer = (seconds: number = 90) => {
+  const adjustExerciseRest = (exerciseKey: string, deltaSeconds: number) => {
     Haptics.selectionAsync();
-    setRestSeconds(seconds);
-    setIsRestActive(true);
+    setExerciseRestRemaining((prev) => {
+      const nextVal = Math.max(0, (prev[exerciseKey] ?? 0) + deltaSeconds);
+      return {
+        ...prev,
+        [exerciseKey]: nextVal,
+      };
+    });
   };
 
   const toggleSessionPause = () => {
@@ -420,7 +479,7 @@ export function useActiveWorkout() {
             });
             setIsTimerStarted(false);
             setIsSessionPaused(false);
-            setIsRestActive(false);
+            setExerciseRestRemaining({});
             router.replace('/(tabs)/workout');
           },
         },
@@ -443,7 +502,7 @@ export function useActiveWorkout() {
             await workoutService.cancelSession(sessionId);
             setIsTimerStarted(false);
             setIsSessionPaused(false);
-            setIsRestActive(false);
+            setExerciseRestRemaining({});
             router.back();
           },
         },
@@ -459,8 +518,12 @@ export function useActiveWorkout() {
     elapsedSeconds,
     isSessionPaused,
     isTimerStarted,
-    restSeconds,
-    isRestActive,
+    exerciseRestDurations,
+    exerciseRestRemaining,
+    activeRestExerciseKey,
+    setExerciseRestDuration,
+    adjustExerciseRest,
+    skipExerciseRest,
     sets,
     exerciseSets,
     getExerciseSets,
@@ -472,9 +535,6 @@ export function useActiveWorkout() {
     updateSetReps,
     addNewSet,
     removeSet,
-    toggleRestTimer,
-    adjustRest,
-    resetRestTimer,
     toggleSessionPause,
     handleFinishWorkout,
     handleCancelWorkout,

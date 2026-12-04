@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { ActionSheetModal } from '@/components/ui/ActionSheetModal';
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -219,31 +220,6 @@ export default function ExerciseListScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* More Options Dropdown */}
-      {showMoreMenu && (
-        <View className="absolute top-16 right-4 z-50 bg-[#141416] border border-[#27272A] rounded-2xl p-1.5 shadow-2xl w-44">
-          <TouchableOpacity
-            onPress={() => {
-              setShowMoreMenu(false);
-              router.push('/workout-active');
-            }}
-            className="flex-row items-center gap-2.5 p-2.5 rounded-xl active:bg-[#222228]">
-            <Ionicons name="add-circle-outline" size={17} color="#BE3144" />
-            <Text className="text-white text-xs font-semibold">Add workout</Text>
-          </TouchableOpacity>
-          <View className="h-[1px] bg-[#222228] my-1" />
-          <TouchableOpacity
-            onPress={() => {
-              setShowMoreMenu(false);
-              router.push('/(tabs)/workout');
-            }}
-            className="flex-row items-center gap-2.5 p-2.5 rounded-xl active:bg-[#222228]">
-            <Ionicons name="bookmark-outline" size={17} color="#BE3144" />
-            <Text className="text-white text-xs font-semibold">Saved workout</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
       {/* 2. Interactive Filter Chips Bar */}
       <View className="flex-row items-center gap-2 px-4 py-2.5 z-30">
         {/* Equipment Filter Button */}
@@ -438,6 +414,24 @@ export default function ExerciseListScreen() {
           </TouchableOpacity>
         </View>
       )}
+      {/* More Actions Slide-Up Modal */}
+      <ActionSheetModal
+        visible={showMoreMenu}
+        title="Exercise Library"
+        onClose={() => setShowMoreMenu(false)}
+        items={[
+          {
+            label: 'Add workout',
+            icon: 'add-circle-outline',
+            onPress: () => router.push('/workout-active'),
+          },
+          {
+            label: 'Saved workout',
+            icon: 'bookmark-outline',
+            onPress: () => router.push('/(tabs)/workout'),
+          },
+        ]}
+      />
     </SafeAreaView>
   );
 }

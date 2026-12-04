@@ -1,3 +1,4 @@
+import { ActionSheetModal } from '@/components/ui/ActionSheetModal';
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
 import { exerciseService } from '@/features/exercises/services/exerciseService';
 import type { ExerciseItem } from '@/features/exercises/types/exercise.types';
@@ -14,8 +15,6 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
-  Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -524,58 +523,28 @@ export default function WorkoutScreen() {
       </ScrollView>
 
       {/* Routine Three-Dots Slide-Up Bottom Sheet (Edit / Delete) */}
-      <Modal
+      <ActionSheetModal
         visible={menuRoutine !== null}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setMenuRoutine(null)}>
-        <Pressable
-          style={styles.routineMenuBackdrop}
-          onPress={() => setMenuRoutine(null)}>
-          <Pressable
-            style={[
-              styles.routineMenuSheet,
-              { paddingBottom: Math.max(insets.bottom, 16) + 8 },
-            ]}
-            onPress={(e) => e.stopPropagation()}>
-            <View style={styles.routineMenuHandle} />
-
-            <Text style={styles.routineMenuTitle} numberOfLines={1}>
-              {menuRoutine?.title}
-            </Text>
-
-            <View style={styles.routineMenuCard}>
-              <TouchableOpacity
-                activeOpacity={0.75}
-                onPress={() => {
-                  const target = menuRoutine;
-                  setMenuRoutine(null);
-                  if (target) handleEditRoutine(target);
-                }}
-                style={styles.routineMenuItem}>
-                <Ionicons name="pencil-outline" size={19} color="#FFFFFF" />
-                <Text style={styles.routineMenuItemText}>Edit Routine</Text>
-              </TouchableOpacity>
-
-              <View style={styles.routineMenuDivider} />
-
-              <TouchableOpacity
-                activeOpacity={0.75}
-                onPress={() => {
-                  const target = menuRoutine;
-                  setMenuRoutine(null);
-                  if (target) handleDeleteRoutine(target);
-                }}
-                style={styles.routineMenuItem}>
-                <Ionicons name="close" size={20} color="#EF4444" />
-                <Text style={[styles.routineMenuItemText, styles.routineMenuDeleteText]}>
-                  Delete Routine
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+        title={menuRoutine?.title}
+        onClose={() => setMenuRoutine(null)}
+        items={[
+          {
+            label: 'Edit Routine',
+            icon: 'pencil-outline',
+            onPress: () => {
+              if (menuRoutine) handleEditRoutine(menuRoutine);
+            },
+          },
+          {
+            label: 'Delete Routine',
+            icon: 'close',
+            destructive: true,
+            onPress: () => {
+              if (menuRoutine) handleDeleteRoutine(menuRoutine);
+            },
+          },
+        ]}
+      />
     </SafeAreaView>
   );
 }
@@ -1050,60 +1019,5 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.5,
     marginTop: 1,
-  },
-  routineMenuBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    justifyContent: 'flex-end',
-  },
-  routineMenuSheet: {
-    width: '100%',
-    backgroundColor: '#161619',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderCurve: 'continuous',
-    paddingTop: 10,
-    paddingHorizontal: 18,
-  },
-  routineMenuHandle: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#52525B',
-    alignSelf: 'center',
-    marginBottom: 14,
-  },
-  routineMenuTitle: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
-    textAlign: 'center',
-    marginBottom: 18,
-    paddingHorizontal: 16,
-  },
-  routineMenuCard: {
-    backgroundColor: '#1E1E22',
-    borderRadius: 16,
-    borderCurve: 'continuous',
-    overflow: 'hidden',
-  },
-  routineMenuItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingHorizontal: 18,
-    paddingVertical: 16,
-  },
-  routineMenuItemText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  routineMenuDeleteText: {
-    color: '#EF4444',
-  },
-  routineMenuDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: '#2A2A30',
   },
 });
