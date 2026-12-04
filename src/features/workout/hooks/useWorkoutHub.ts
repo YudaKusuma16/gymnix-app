@@ -22,7 +22,7 @@ function buildInitialWeekDays(): CalendarDayItem[] {
     d.setDate(monday.getDate() + i);
     return {
       day,
-      date: String(d.getDate()).padStart(2, '0'),
+      date: String(d.getDate()),
       isoDate: d.toISOString().split('T')[0],
       hasWorkout: false,
     };

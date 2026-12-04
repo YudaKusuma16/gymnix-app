@@ -1,4 +1,17 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
+import { exerciseService } from '@/features/exercises/services/exerciseService';
+import type { ExerciseItem } from '@/features/exercises/types/exercise.types';
+import { useWorkoutHub } from '@/features/workout/hooks/useWorkoutHub';
+import {
+  CustomSplitItem,
+  LocalWorkoutSessionRow,
+  workoutService,
+} from '@/features/workout/services/workoutService';
+import * as Haptics from '@/utils/haptics';
+import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -12,19 +25,6 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
-import * as Haptics from '@/utils/haptics';
-import { useWorkoutHub } from '@/features/workout/hooks/useWorkoutHub';
-import {
-  CustomSplitItem,
-  LocalWorkoutSessionRow,
-  workoutService,
-} from '@/features/workout/services/workoutService';
-import { exerciseService } from '@/features/exercises/services/exerciseService';
-import type { ExerciseItem } from '@/features/exercises/types/exercise.types';
-import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
 
 const TAG_OPTIONS = [
   'CUSTOM',
@@ -122,22 +122,22 @@ export default function WorkoutScreen() {
       allExercises.length > 0
         ? allExercises.map((e) => e.name)
         : [
-            'Barbell Bench Press',
-            'Incline Dumbbell Press',
-            'Pullups',
-            'Bent Over Barbell Row',
-            'Seated Cable Rows',
-            'Barbell Squat',
-            'Romanian Deadlift',
-            'Leg Press',
-            'Overhead Press',
-            'Lateral Raises',
-            'Barbell Curl',
-            'Triceps Pushdown',
-            'Hanging Leg Raise',
-            'Cable Crunch',
-            'Plank',
-          ];
+          'Barbell Bench Press',
+          'Incline Dumbbell Press',
+          'Pullups',
+          'Bent Over Barbell Row',
+          'Seated Cable Rows',
+          'Barbell Squat',
+          'Romanian Deadlift',
+          'Leg Press',
+          'Overhead Press',
+          'Lateral Raises',
+          'Barbell Curl',
+          'Triceps Pushdown',
+          'Hanging Leg Raise',
+          'Cable Crunch',
+          'Plank',
+        ];
 
     const uniqueNames = Array.from(new Set(source));
     if (!q) return uniqueNames.slice(0, 30);
@@ -361,30 +361,24 @@ export default function WorkoutScreen() {
                 style={StyleSheet.absoluteFill}
                 pointerEvents="none"
               />
-              <LinearGradient
-                colors={['#E63950', '#BE3144']}
-                style={styles.actionIconBoxPrimary}>
-                <Ionicons name="add" size={20} color="#FFFFFF" />
-              </LinearGradient>
-              <Text style={styles.actionCardTitle}>New Session</Text>
-              <Text style={styles.actionCardSub}>
-                Select movements & log sets
-              </Text>
+              <Ionicons name="add" size={22} color="#BE3144" />
+              <View style={styles.actionTextCol}>
+                <Text style={[styles.actionCardTitle, styles.actionCardTitlePrimary]}>
+                  New Session
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#BE3144" />
             </TouchableOpacity>
 
             <TouchableOpacity
               activeOpacity={0.85}
               onPress={browseExerciseList}
               style={styles.actionCard}>
-              <View style={styles.actionIconBoxSecondary}>
-                <Ionicons name="barbell-outline" size={18} color="#E4E4E7" />
+              <Ionicons name="albums-outline" size={21} color="#E4E4E7" />
+              <View style={styles.actionTextCol}>
+                <Text style={styles.actionCardTitle}>Exercise Library</Text>
               </View>
-              <Text style={styles.actionCardTitle}>Exercise Library</Text>
-              <Text style={styles.actionCardSub}>
-                {allExercises.length > 0
-                  ? `${allExercises.length} movements indexed`
-                  : 'Browse by muscle & gear'}
-              </Text>
+              <Ionicons name="chevron-forward" size={18} color="#52525B" />
             </TouchableOpacity>
           </View>
         </View>
@@ -396,8 +390,9 @@ export default function WorkoutScreen() {
             <TouchableOpacity
               activeOpacity={0.75}
               onPress={handleOpenCreateModal}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               style={styles.addSplitButton}>
-              <Ionicons name="add" size={14} color="#FFFFFF" />
+              <Ionicons name="add" size={15} color="#BE3144" />
               <Text style={styles.addSplitButtonText}>Add Split</Text>
             </TouchableOpacity>
           </View>
@@ -422,84 +417,89 @@ export default function WorkoutScreen() {
               </Text>
             </TouchableOpacity>
           ) : (
-          <View style={styles.splitList}>
-            {customSplits.map((split) => (
-              <TouchableOpacity
-                key={split.id}
-                activeOpacity={0.85}
-                onPress={() => handleStartPreset(split)}
-                style={styles.splitCard}>
-                <LinearGradient
-                  colors={[
-                    'rgba(190, 49, 68, 0.1)',
-                    'rgba(190, 49, 68, 0.01)',
-                    'transparent',
-                  ]}
-                  locations={[0, 0.45, 1]}
-                  start={{ x: 1, y: 0 }}
-                  end={{ x: 0.1, y: 0.9 }}
-                  style={StyleSheet.absoluteFill}
-                  pointerEvents="none"
-                />
-                <View style={styles.splitTopRow}>
-                  <View style={styles.splitTopLeftRow}>
-                    <View
-                      style={[
-                        styles.splitTagBadge,
-                        split.isCustom ? styles.splitTagBadgeCustom : null,
-                      ]}>
-                      <Text
-                        style={[
-                          styles.splitTagText,
-                          split.isCustom ? styles.splitTagTextCustom : null,
-                        ]}>
-                        {split.tag}
-                      </Text>
+            <View style={styles.splitList}>
+              {customSplits.map((split, splitIdx) => {
+                const isLast = splitIdx === customSplits.length - 1;
+                const visibleExercises = split.defaultExercises.slice(0, 3);
+                const extraCount = split.defaultExercises.length - visibleExercises.length;
+
+                return (
+                  <TouchableOpacity
+                    key={split.id}
+                    activeOpacity={0.85}
+                    onPress={() => handleStartPreset(split)}
+                    style={[styles.splitCard, !isLast && styles.listRowDivider]}>
+                    <View style={styles.splitTopRow}>
+                      <View style={styles.splitTopLeftRow}>
+                        <View
+                          style={[
+                            styles.splitTagBadge,
+                            split.isCustom ? styles.splitTagBadgeCustom : null,
+                          ]}>
+                          <Text
+                            style={[
+                              styles.splitTagText,
+                              split.isCustom ? styles.splitTagTextCustom : null,
+                            ]}>
+                            {split.tag}
+                          </Text>
+                        </View>
+                        {split.isCustom && (
+                          <TouchableOpacity
+                            onPress={() => handleDeleteCustomSplit(split)}
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            style={styles.deleteSplitBtn}>
+                            <Ionicons
+                              name="trash-outline"
+                              size={13}
+                              color="#71717A"
+                            />
+                          </TouchableOpacity>
+                        )}
+                      </View>
+
+                      <View style={styles.splitDurationRow}>
+                        <Ionicons name="time-outline" size={12} color="#71717A" />
+                        <Text style={styles.splitDurationText}>
+                          {split.estMinutes}
+                        </Text>
+                      </View>
                     </View>
-                    {split.isCustom && (
-                      <TouchableOpacity
-                        onPress={() => handleDeleteCustomSplit(split)}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                        style={styles.deleteSplitBtn}>
-                        <Ionicons
-                          name="trash-outline"
-                          size={13}
-                          color="#71717A"
-                        />
-                      </TouchableOpacity>
+
+                    <View style={styles.splitMainRow}>
+                      <View style={styles.flexOne}>
+                        <Text style={styles.splitTitle}>{split.title}</Text>
+                        <Text style={styles.splitSubtitle} numberOfLines={1}>
+                          {split.subtitle}
+                        </Text>
+                      </View>
+                      <LinearGradient
+                        colors={['#E63950', '#BE3144']}
+                        style={styles.splitPlayButton}>
+                        <Ionicons name="play" size={13} color="#FFFFFF" />
+                      </LinearGradient>
+                    </View>
+
+                    {visibleExercises.length > 0 && (
+                      <View style={styles.splitChipsRow}>
+                        {visibleExercises.map((ex, i) => (
+                          <View key={i} style={styles.splitExercisePill}>
+                            <Text style={styles.splitExercisePillText}>{ex}</Text>
+                          </View>
+                        ))}
+                        {extraCount > 0 && (
+                          <View style={styles.splitExercisePill}>
+                            <Text style={styles.splitExercisePillText}>
+                              +{extraCount} more
+                            </Text>
+                          </View>
+                        )}
+                      </View>
                     )}
-                  </View>
-
-                  <View style={styles.splitDurationRow}>
-                    <Ionicons name="time-outline" size={12} color="#71717A" />
-                    <Text style={styles.splitDurationText}>
-                      {split.estMinutes}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.splitMainRow}>
-                  <View style={styles.flexOne}>
-                    <Text style={styles.splitTitle}>{split.title}</Text>
-                    <Text style={styles.splitSubtitle}>{split.subtitle}</Text>
-                  </View>
-                  <LinearGradient
-                    colors={['#E63950', '#BE3144']}
-                    style={styles.splitPlayButton}>
-                    <Ionicons name="play" size={13} color="#FFFFFF" />
-                  </LinearGradient>
-                </View>
-
-                <View style={styles.splitChipsRow}>
-                  {split.defaultExercises.map((ex, i) => (
-                    <View key={i} style={styles.splitExercisePill}>
-                      <Text style={styles.splitExercisePillText}>{ex}</Text>
-                    </View>
-                  ))}
-                </View>
-              </TouchableOpacity>
-            ))}
-          </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           )}
         </View>
 
@@ -544,7 +544,8 @@ export default function WorkoutScreen() {
             </View>
           ) : (
             <View style={styles.logList}>
-              {recentSessions.slice(0, 5).map((sess, idx) => {
+              {recentSessions.slice(0, 5).map((sess, idx, arr) => {
+                const isLast = idx === arr.length - 1;
                 const dateObj = sess.started_at
                   ? new Date(sess.started_at)
                   : new Date();
@@ -559,7 +560,9 @@ export default function WorkoutScreen() {
                 const volumeKg = Number(sess.total_volume_kg) || 0;
 
                 return (
-                  <View key={sess.id || idx} style={styles.logRowCard}>
+                  <View
+                    key={sess.id || idx}
+                    style={[styles.logRowCard, !isLast && styles.listRowDivider]}>
                     <View style={styles.logDateBadge}>
                       <Text style={styles.logDateText}>{dateFormatted}</Text>
                     </View>
@@ -862,13 +865,13 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 12,
     borderCurve: 'continuous',
-    backgroundColor: '#0A0A0C',
+    backgroundColor: 'transparent',
     borderWidth: 1,
-    borderColor: '#16161A',
+    borderColor: 'transparent',
   },
   calendarCellActive: {
     backgroundColor: '#141418',
-    borderColor: '#2E2E36',
+    borderColor: '#141418',
   },
   calendarDayText: {
     color: '#71717A',
@@ -890,11 +893,12 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   calendarDot: {
+    position: 'absolute',
+    bottom: 4,
     width: 4,
     height: 4,
     borderRadius: 2,
     backgroundColor: 'transparent',
-    marginTop: 5,
   },
   calendarDotActive: {
     backgroundColor: '#BE3144',
@@ -990,23 +994,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#BE3144',
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderCurve: 'continuous',
+    paddingVertical: 2,
+    paddingLeft: 8,
   },
   addSplitButtonText: {
-    color: '#FFFFFF',
-    fontSize: 11.5,
-    fontWeight: '800',
+    color: '#D4D4D8',
+    fontSize: 12,
+    fontWeight: '700',
   },
   actionGrid: {
-    flexDirection: 'row',
-    gap: 12,
+    flexDirection: 'column',
+    gap: 10,
   },
   actionCard: {
-    flex: 1,
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
     backgroundColor: '#0A0A0C',
     borderWidth: 1,
     borderColor: '#1C1C20',
@@ -1019,33 +1023,17 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(190, 49, 68, 0.35)',
     backgroundColor: '#0D0A0B',
   },
-  actionIconBoxPrimary: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    borderCurve: 'continuous',
-    backgroundColor: '#BE3144',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 12,
-  },
-  actionIconBoxSecondary: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    borderCurve: 'continuous',
-    backgroundColor: '#141418',
-    borderWidth: 1,
-    borderColor: '#25252B',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 12,
+  actionTextCol: {
+    flex: 1,
   },
   actionCardTitle: {
     color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '800',
     letterSpacing: -0.2,
+  },
+  actionCardTitlePrimary: {
+    color: '#BE3144',
   },
   actionCardSub: {
     color: '#71717A',
@@ -1055,16 +1043,14 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   splitList: {
-    gap: 12,
+    gap: 2,
   },
   splitCard: {
-    backgroundColor: '#0A0A0C',
-    borderWidth: 1,
-    borderColor: '#1C1C20',
-    borderRadius: 16,
-    borderCurve: 'continuous',
-    padding: 15,
-    overflow: 'hidden',
+    paddingVertical: 14,
+  },
+  listRowDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#1E1E24',
   },
   splitTopRow: {
     flexDirection: 'row',
@@ -1161,40 +1147,31 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   emptyLogCard: {
-    backgroundColor: '#0A0A0C',
-    borderWidth: 1,
-    borderColor: '#18181C',
-    borderRadius: 14,
-    borderCurve: 'continuous',
-    padding: 18,
+    paddingVertical: 22,
+    paddingHorizontal: 16,
     alignItems: 'center',
   },
   emptyLogTitle: {
-    color: '#A1A1AA',
-    fontSize: 13,
+    color: '#D4D4D8',
+    fontSize: 13.5,
     fontWeight: '700',
   },
   emptyLogSub: {
-    color: '#52525B',
-    fontSize: 11.5,
+    color: '#71717A',
+    fontSize: 12,
     textAlign: 'center',
-    marginTop: 4,
-    lineHeight: 17,
+    marginTop: 6,
+    lineHeight: 18,
+    maxWidth: 260,
   },
   logList: {
-    gap: 8,
+    gap: 2,
   },
   logRowCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    backgroundColor: '#0A0A0C',
-    borderWidth: 1,
-    borderColor: '#18181C',
-    borderRadius: 14,
-    borderCurve: 'continuous',
-    paddingHorizontal: 13,
-    paddingVertical: 11,
+    gap: 14,
+    paddingVertical: 12,
   },
   logDateBadge: {
     backgroundColor: '#121216',
