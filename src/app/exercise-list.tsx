@@ -18,6 +18,8 @@ import { capitalizeWords } from '@/utils/formatters';
 import { useExerciseList } from '@/features/exercises/hooks/useExerciseList';
 import { EXERCISE_ROW_HEIGHT, ExerciseCard } from '@/features/exercises/components/ExerciseCard';
 import { ExerciseItem } from '@/features/exercises/types/exercise.types';
+import { getExerciseImageUrl } from '@/features/exercises/utils/muscleMapping';
+import { workoutService } from '@/features/workout/services/workoutService';
 
 const LIST_HEADER_HEIGHT = 28;
 
@@ -26,6 +28,8 @@ export default function ExerciseListScreen() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ mode?: string }>();
   const isWorkoutMode = params.mode === 'workout';
+  const isRoutineMode = params.mode === 'routine';
+  const isSelectionMode = isWorkoutMode || isRoutineMode;
 
   const [showMoreMenu, setShowMoreMenu] = useState(false);
 
@@ -128,18 +132,35 @@ export default function ExerciseListScreen() {
     ({ item }: { item: ExerciseItem }) => (
       <ExerciseCard
         exercise={item}
-        isWorkoutMode={isWorkoutMode}
+        isWorkoutMode={isSelectionMode}
         isSelected={selectedIdSet.has(item.id)}
         onPress={handleExercisePress}
         onToggleSelect={handleToggleSelect}
       />
     ),
-    [handleExercisePress, handleToggleSelect, isWorkoutMode, selectedIdSet]
+    [handleExercisePress, handleToggleSelect, isSelectionMode, selectedIdSet]
   );
 
   const handleStartWorkout = () => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    const selectedExercises = filteredExercises.filter((ex) => selectedIds.includes(ex.id));
+    const sourceList: ExerciseItem[] = (hookState as any)?.exercises || filteredExercises;
+    const selectedExercises = sourceList.filter((ex) => selectedIds.includes(ex.id));
+
+    if (isRoutineMode) {
+      workoutService.setPendingRoutineExercises(
+        selectedExercises.map((e) => ({
+          id: e.id,
+          name: capitalizeWords(e.name),
+          imageUrl:
+            e.images && e.images.length > 0
+              ? getExerciseImageUrl(e.images[0])
+              : e.gif_url || null,
+        }))
+      );
+      router.back();
+      return;
+    }
+
     const title =
       selectedExercises.length === 1
         ? capitalizeWords(selectedExercises[0].name)
@@ -391,15 +412,15 @@ export default function ExerciseListScreen() {
           contentContainerStyle={{
             paddingHorizontal: 16,
             paddingTop: 8,
-            paddingBottom: isWorkoutMode && selectedCount > 0 ? insets.bottom + 90 : insets.bottom + 40,
+            paddingBottom: isSelectionMode && selectedCount > 0 ? insets.bottom + 90 : insets.bottom + 40,
           }}
           ListHeaderComponent={listHeaderComponent}
           ListEmptyComponent={listEmptyComponent}
         />
       )}
 
-      {/* 4. Floating Start Workout Bar (When exercises selected in workout mode) */}
-      {isWorkoutMode && selectedCount > 0 && (
+      {/* 4. Floating Action Bar (When exercises selected in workout/routine mode) */}
+      {isSelectionMode && selectedCount > 0 && (
         <View
           style={{ paddingBottom: Math.max(insets.bottom, 16) }}
           className="absolute bottom-0 left-0 right-0 px-4 pt-4 pb-2 bg-gradient-to-t from-black via-black/95 to-transparent">
@@ -408,9 +429,11 @@ export default function ExerciseListScreen() {
             activeOpacity={0.88}
             className="w-full bg-[#BE3144] py-4 rounded-2xl flex-row items-center justify-center gap-2.5 shadow-2xl active:bg-[#A32837]"
             style={styles.floatingButtonShadow}>
-            <Ionicons name="play" size={18} color="#FFFFFF" />
+            <Ionicons name={isRoutineMode ? 'checkmark' : 'play'} size={18} color="#FFFFFF" />
             <Text className="text-white text-[15px] font-extrabold tracking-wide">
-              Start Workout ({selectedCount} selected)
+              {isRoutineMode
+                ? `Add Exercises (${selectedCount} selected)`
+                : `Start Workout (${selectedCount} selected)`}
             </Text>
           </TouchableOpacity>
         </View>

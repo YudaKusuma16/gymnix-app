@@ -56,8 +56,8 @@ export const homeService = {
         const primarySplit = customSplits[0];
         hasCustomSplit = true;
         todayWorkoutTitle = primarySplit.title;
-        todayWorkoutDuration = primarySplit.estMinutes || '45 min';
         todayExercises = primarySplit.defaultExercises || [];
+        todayWorkoutDuration = `${todayExercises.length || 3} exercises`;
       }
     } catch (e) {
       console.warn('[HomeService] Could not load custom splits:', e);

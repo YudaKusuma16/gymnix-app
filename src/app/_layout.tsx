@@ -88,6 +88,12 @@ export default function RootLayout() {
         <Stack.Screen name="edit-profile" options={{ animation: stackAnimation }} />
         <Stack.Screen name="exercise-list" options={{ animation: stackAnimation }} />
         <Stack.Screen name="exercise-detail" options={{ animation: stackAnimation }} />
+        <Stack.Screen
+          name="add-routine"
+          options={{
+            animation: 'none',
+          }}
+        />
       </Stack>
     </>
   );

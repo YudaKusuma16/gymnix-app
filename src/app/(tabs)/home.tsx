@@ -257,7 +257,7 @@ export default function HomeScreen() {
                 end={{ x: 1, y: 0 }}
                 style={styles.startWorkoutGradient}>
                 <Text style={styles.startWorkoutText}>
-                  {dashboard.hasCustomSplit ? 'Start Workout' : 'Create Split in Workout'}
+                  {dashboard.hasCustomSplit ? 'Start Workout' : 'Create Routine in Workout'}
                 </Text>
                 <Ionicons
                   name={dashboard.hasCustomSplit ? 'play' : 'arrow-forward'}

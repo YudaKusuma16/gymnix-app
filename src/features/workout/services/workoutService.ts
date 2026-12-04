@@ -10,15 +10,22 @@ import { supabase } from '@/lib/supabase';
 import { syncQueueService } from './syncQueueService';
 import { WorkoutSessionSummary } from '../types/workout.types';
 
-export interface CustomSplitItem {
+export interface WorkoutRoutineExercise {
+  id?: string;
+  name: string;
+  imageUrl?: string | null;
+}
+
+export interface WorkoutRoutineItem {
   id: string;
   title: string;
-  subtitle: string;
-  tag: string;
-  estMinutes: string;
   defaultExercises: string[];
   isCustom?: boolean;
 }
+
+export type CustomSplitItem = WorkoutRoutineItem;
+
+let pendingRoutineExercises: WorkoutRoutineExercise[] | null = null;
 
 const CUSTOM_SPLITS_CACHE_KEY = 'gymnix_custom_splits_v1';
 
@@ -513,10 +520,23 @@ export const workoutService = {
   },
 
   /**
-   * Get custom training splits (merged from Supabase workout_plans & local storage)
+   * Bridge for passing selected exercises from Exercise List back to Add Routine screen
    */
-  async getCustomSplits(): Promise<CustomSplitItem[]> {
-    const localSplits = await readLocalCustomSplits();
+  setPendingRoutineExercises(items: WorkoutRoutineExercise[]) {
+    pendingRoutineExercises = items;
+  },
+
+  consumePendingRoutineExercises(): WorkoutRoutineExercise[] | null {
+    const items = pendingRoutineExercises;
+    pendingRoutineExercises = null;
+    return items;
+  },
+
+  /**
+   * Get workout routines (merged from Supabase workout_plans & local storage)
+   */
+  async getCustomSplits(): Promise<WorkoutRoutineItem[]> {
+    const localRoutines = await readLocalCustomSplits();
 
     try {
       const {
@@ -531,33 +551,31 @@ export const workoutService = {
           .order('created_at', { ascending: false });
 
         if (data && data.length > 0) {
-          const remoteSplits: CustomSplitItem[] = data.map((row: any) => {
-            let meta: Partial<CustomSplitItem> = {};
+          const remoteRoutines: WorkoutRoutineItem[] = data.map((row: any) => {
+            let exercisesList: string[] = [];
             if (row.description) {
               try {
-                meta = JSON.parse(row.description);
+                const meta = JSON.parse(row.description);
+                if (Array.isArray(meta?.exercises) && meta.exercises.length > 0) {
+                  exercisesList = meta.exercises;
+                } else if (Array.isArray(meta?.defaultExercises) && meta.defaultExercises.length > 0) {
+                  exercisesList = meta.defaultExercises;
+                }
               } catch {
-                meta = { subtitle: row.description };
+                exercisesList = [];
               }
             }
             return {
               id: row.id,
               title: row.name,
-              subtitle: meta.subtitle || 'Custom Training Routine',
-              tag: meta.tag || 'CUSTOM',
-              estMinutes: meta.estMinutes || '45 min',
-              defaultExercises:
-                Array.isArray(meta.defaultExercises) &&
-                meta.defaultExercises.length > 0
-                  ? meta.defaultExercises
-                  : ['Bench Press', 'Barbell Squat', 'Pullups'],
+              defaultExercises: exercisesList,
               isCustom: true,
             };
           });
 
-          const mergedMap = new Map<string, CustomSplitItem>();
-          for (const item of remoteSplits) mergedMap.set(item.id, item);
-          for (const item of localSplits) {
+          const mergedMap = new Map<string, WorkoutRoutineItem>();
+          for (const item of remoteRoutines) mergedMap.set(item.id, item);
+          for (const item of localRoutines) {
             if (!mergedMap.has(item.id)) mergedMap.set(item.id, item);
           }
 
@@ -570,25 +588,20 @@ export const workoutService = {
       // offline fallback
     }
 
-    return localSplits;
+    return localRoutines;
   },
 
   /**
-   * Create and save a new custom training split to local cache & Supabase workout_plans
+   * Create and save a new workout routine to local cache & Supabase workout_plans
    */
   async createCustomSplit(input: {
     title: string;
-    subtitle: string;
-    tag: string;
-    estMinutes: string;
     defaultExercises: string[];
-  }): Promise<CustomSplitItem> {
-    const newSplit: CustomSplitItem = {
-      id: `split_${Date.now()}`,
+    exerciseIds?: string[];
+  }): Promise<WorkoutRoutineItem> {
+    const newRoutine: WorkoutRoutineItem = {
+      id: `routine_${Date.now()}`,
       title: input.title.trim(),
-      subtitle: input.subtitle.trim() || 'Custom Training Split',
-      tag: input.tag || 'CUSTOM',
-      estMinutes: input.estMinutes || '45 min',
       defaultExercises: input.defaultExercises,
       isCustom: true,
     };
@@ -602,12 +615,9 @@ export const workoutService = {
           .from('workout_plans')
           .insert({
             user_id: user.id,
-            name: newSplit.title,
+            name: newRoutine.title,
             description: JSON.stringify({
-              subtitle: newSplit.subtitle,
-              tag: newSplit.tag,
-              estMinutes: newSplit.estMinutes,
-              defaultExercises: newSplit.defaultExercises,
+              exercises: newRoutine.defaultExercises,
             }),
             is_archived: false,
           })
@@ -615,7 +625,19 @@ export const workoutService = {
           .maybeSingle();
 
         if (data?.id) {
-          newSplit.id = data.id;
+          newRoutine.id = data.id;
+
+          if (Array.isArray(input.exerciseIds) && input.exerciseIds.length > 0) {
+            const planItems = input.exerciseIds.map((exId, idx) => ({
+              plan_id: data.id,
+              exercise_id: exId,
+              order_index: idx,
+            }));
+            await supabase
+              .from('workout_plan_items')
+              .insert(planItems)
+              .then(() => {});
+          }
         }
       }
     } catch {
@@ -623,13 +645,79 @@ export const workoutService = {
     }
 
     const existing = await readLocalCustomSplits();
-    const updated = [newSplit, ...existing];
+    const updated = [newRoutine, ...existing];
     await writeLocalCustomSplits(updated);
-    return newSplit;
+    return newRoutine;
   },
 
   /**
-   * Delete a custom training split
+   * Update an existing workout routine in local cache & Supabase workout_plans
+   */
+  async updateCustomSplit(input: {
+    id: string;
+    title: string;
+    defaultExercises: string[];
+    exerciseIds?: string[];
+  }): Promise<WorkoutRoutineItem> {
+    const trimmedTitle = input.title.trim();
+    const updatedRoutine: WorkoutRoutineItem = {
+      id: input.id,
+      title: trimmedTitle,
+      defaultExercises: input.defaultExercises,
+      isCustom: true,
+    };
+
+    const existing = await readLocalCustomSplits();
+    const updatedList = existing.map((item) =>
+      item.id === input.id ? updatedRoutine : item
+    );
+    await writeLocalCustomSplits(updatedList);
+
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (user && !input.id.startsWith('split_') && !input.id.startsWith('routine_')) {
+        await supabase
+          .from('workout_plans')
+          .update({
+            name: trimmedTitle,
+            description: JSON.stringify({
+              exercises: input.defaultExercises,
+            }),
+          })
+          .eq('id', input.id)
+          .eq('user_id', user.id);
+
+        if (Array.isArray(input.exerciseIds)) {
+          await supabase
+            .from('workout_plan_items')
+            .delete()
+            .eq('plan_id', input.id)
+            .then(() => {});
+
+          if (input.exerciseIds.length > 0) {
+            const planItems = input.exerciseIds.map((exId, idx) => ({
+              plan_id: input.id,
+              exercise_id: exId,
+              order_index: idx,
+            }));
+            await supabase
+              .from('workout_plan_items')
+              .insert(planItems)
+              .then(() => {});
+          }
+        }
+      }
+    } catch {
+      // ignore offline error
+    }
+
+    return updatedRoutine;
+  },
+
+  /**
+   * Delete a workout routine
    */
   async deleteCustomSplit(id: string): Promise<void> {
     const existing = await readLocalCustomSplits();
@@ -640,7 +728,7 @@ export const workoutService = {
       const {
         data: { user },
       } = await supabase.auth.getUser();
-      if (user && !id.startsWith('split_')) {
+      if (user && !id.startsWith('split_') && !id.startsWith('routine_')) {
         await supabase
           .from('workout_plans')
           .update({ is_archived: true })
