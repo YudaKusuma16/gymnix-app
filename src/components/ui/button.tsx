@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { GRADIENTS } from '@/constants/gradients';
 
 interface ButtonProps extends TouchableOpacityProps {
   title: string;
@@ -46,7 +47,7 @@ export function Button({
         ]}
         {...props}>
         <LinearGradient
-          colors={['#E63950', '#BE3144', '#9E2031']}
+          colors={[...GRADIENTS.primaryCta]}
           locations={[0, 0.55, 1]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}

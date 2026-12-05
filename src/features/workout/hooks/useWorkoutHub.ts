@@ -11,6 +11,15 @@ export interface CalendarDayItem {
 
 const DAYS_OF_WEEK = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
+export function toLocalDateKey(input: Date | string): string {
+  const d = typeof input === 'string' ? new Date(input) : input;
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 function buildInitialWeekDays(): CalendarDayItem[] {
   const now = new Date();
   const currentDayOfWeek = (now.getDay() + 6) % 7; // 0 = Mon, 6 = Sun
@@ -23,7 +32,7 @@ function buildInitialWeekDays(): CalendarDayItem[] {
     return {
       day,
       date: String(d.getDate()),
-      isoDate: d.toISOString().split('T')[0],
+      isoDate: toLocalDateKey(d),
       hasWorkout: false,
     };
   });
@@ -42,7 +51,7 @@ export function useWorkoutHub() {
     const workoutDates = new Set(
       (history || [])
         .filter((h: any) => h?.started_at)
-        .map((h: any) => new Date(h.started_at).toISOString().split('T')[0])
+        .map((h: any) => toLocalDateKey(h.started_at))
     );
 
     setCalendarDays((prev) =>

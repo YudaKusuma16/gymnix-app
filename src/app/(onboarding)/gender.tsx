@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import { GRADIENTS } from '@/constants/gradients';
 
 import { Button } from '@/components/ui/button';
 import { OnboardingHeader } from '@/components/ui/onboarding-header';
@@ -71,11 +72,7 @@ export default function GenderSelectionScreen() {
                 ]}>
                 {isSelected && (
                   <LinearGradient
-                    colors={[
-                      'rgba(190, 49, 68, 0.18)',
-                      'rgba(190, 49, 68, 0.03)',
-                      'transparent',
-                    ]}
+                    colors={[...GRADIENTS.cardGlow]}
                     locations={[0, 0.5, 1]}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 1 }}

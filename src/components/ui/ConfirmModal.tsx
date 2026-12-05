@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { FONTS } from '@/constants/typography';
 
 export interface ConfirmModalProps {
   visible: boolean;
@@ -123,13 +124,14 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   title: {
+    fontFamily: FONTS.extrabold,
     color: '#FFFFFF',
     fontSize: 17,
-    fontWeight: '800',
     letterSpacing: -0.2,
     textAlign: 'center',
   },
   message: {
+    fontFamily: FONTS.regular,
     color: '#9CA3AF',
     fontSize: 13.5,
     lineHeight: 20,
@@ -154,9 +156,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cancelText: {
+    fontFamily: FONTS.bold,
     color: '#D4D4D8',
     fontSize: 14,
-    fontWeight: '700',
   },
   confirmButton: {
     flex: 1,
@@ -166,8 +168,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   confirmText: {
+    fontFamily: FONTS.extrabold,
     color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '800',
   },
 });

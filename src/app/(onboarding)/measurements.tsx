@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import { GRADIENTS } from '@/constants/gradients';
 
 import { Button } from '@/components/ui/button';
 import { OnboardingHeader } from '@/components/ui/onboarding-header';
@@ -122,11 +123,7 @@ export default function MeasurementsScreen() {
                   ]}>
                   {isHeightFocused && (
                     <LinearGradient
-                      colors={[
-                        'rgba(190, 49, 68, 0.14)',
-                        'rgba(190, 49, 68, 0.02)',
-                        'transparent',
-                      ]}
+                      colors={[...GRADIENTS.cardGlowSubtle]}
                       start={{ x: 0, y: 0 }}
                       end={{ x: 1, y: 1 }}
                       style={StyleSheet.absoluteFill}
@@ -193,11 +190,7 @@ export default function MeasurementsScreen() {
                   ]}>
                   {isWeightFocused && (
                     <LinearGradient
-                      colors={[
-                        'rgba(190, 49, 68, 0.14)',
-                        'rgba(190, 49, 68, 0.02)',
-                        'transparent',
-                      ]}
+                      colors={[...GRADIENTS.cardGlowSubtle]}
                       start={{ x: 0, y: 0 }}
                       end={{ x: 1, y: 1 }}
                       style={StyleSheet.absoluteFill}

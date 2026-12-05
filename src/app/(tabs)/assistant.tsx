@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import { GRADIENTS } from '@/constants/gradients';
 import * as Haptics from '@/utils/haptics';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -764,11 +765,7 @@ export default function AssistantScreen() {
                       item.isError ? styles.aiCardError : null,
                     ]}>
                     <LinearGradient
-                      colors={[
-                        'rgba(190, 49, 68, 0.1)',
-                        'rgba(190, 49, 68, 0.02)',
-                        'transparent',
-                      ]}
+                      colors={[...GRADIENTS.cardGlowSubtle]}
                       locations={[0, 0.4, 1]}
                       start={{ x: 1, y: 0 }}
                       end={{ x: 0.1, y: 0.9 }}

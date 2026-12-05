@@ -3,6 +3,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import { GRADIENTS } from '@/constants/gradients';
 
 interface OnboardingHeaderProps {
   currentStep: number;
@@ -56,7 +57,7 @@ export function OnboardingHeader({
             <View key={index} style={styles.segmentTrack}>
               {isActive ? (
                 <LinearGradient
-                  colors={['#E63950', '#BE3144']}
+                  colors={[...GRADIENTS.primaryCtaSoft]}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
                   style={StyleSheet.absoluteFill}

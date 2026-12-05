@@ -1,9 +1,11 @@
 import { ActionSheetModal } from '@/components/ui/ActionSheetModal';
 import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
+import { FONTS } from '@/constants/typography';
+import { GRADIENTS } from '@/constants/gradients';
 import { exerciseService } from '@/features/exercises/services/exerciseService';
 import type { ExerciseItem } from '@/features/exercises/types/exercise.types';
-import { useWorkoutHub } from '@/features/workout/hooks/useWorkoutHub';
+import { toLocalDateKey, useWorkoutHub } from '@/features/workout/hooks/useWorkoutHub';
 import {
   CustomSplitItem,
   LocalWorkoutSessionRow,
@@ -23,6 +25,18 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+
+const SHORT_MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function formatLocalShortDate(input?: string): string {
+  const d = input ? new Date(input) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  return `${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
 
 export default function WorkoutScreen() {
   const router = useRouter();
@@ -57,6 +71,21 @@ export default function WorkoutScreen() {
   const [activeTab, setActiveTab] = useState<'train' | 'routine'>('train');
   const [menuRoutine, setMenuRoutine] = useState<CustomSplitItem | null>(null);
   const [routineToDelete, setRoutineToDelete] = useState<CustomSplitItem | null>(null);
+
+  const [showAllLogs, setShowAllLogs] = useState(false);
+
+  const selectedCalendarItem = calendarDays[selectedCalendarDay];
+  const filteredRecentSessions = showAllLogs
+    ? recentSessions
+    : recentSessions.filter((sess) => {
+      if (!selectedCalendarItem?.isoDate || !sess?.started_at) return false;
+      return toLocalDateKey(sess.started_at) === selectedCalendarItem.isoDate;
+    });
+
+  const handleSelectDay = (idx: number) => {
+    setShowAllLogs(false);
+    selectDay(idx);
+  };
 
   useEffect(() => {
     const unsubscribe = workoutService.subscribeActiveSession((session) => {
@@ -269,7 +298,7 @@ export default function WorkoutScreen() {
                   <TouchableOpacity
                     key={idx}
                     activeOpacity={0.75}
-                    onPress={() => selectDay(idx)}
+                    onPress={() => handleSelectDay(idx)}
                     style={[
                       styles.calendarCell,
                       isActive ? styles.calendarCellActive : null,
@@ -333,11 +362,7 @@ export default function WorkoutScreen() {
                   onPress={startNewWorkout}
                   style={[styles.actionCard, styles.actionCardPrimary]}>
                   <LinearGradient
-                    colors={[
-                      'rgba(190, 49, 68, 0.2)',
-                      'rgba(190, 49, 68, 0.03)',
-                      'transparent',
-                    ]}
+                    colors={[...GRADIENTS.cardGlow]}
                     locations={[0, 0.5, 1]}
                     start={{ x: 1, y: 0 }}
                     end={{ x: 0, y: 1 }}
@@ -369,12 +394,21 @@ export default function WorkoutScreen() {
             {/* 4. Recent Logged Sessions from Database */}
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionLabelNoMargin}>RECENT LOGS</Text>
-                <Text style={styles.sectionMetaNoMargin}>
-                  {recentSessions.length > 0
-                    ? `Last ${Math.min(recentSessions.length, 5)} sessions`
-                    : 'No logs yet'}
+                <Text style={styles.sectionLabelNoMargin}>
+                  {showAllLogs
+                    ? 'RECENT LOGS'
+                    : `LOGS • ${selectedCalendarItem?.day || ''} ${selectedCalendarItem?.date || ''}`}
                 </Text>
+                <TouchableOpacity
+                  activeOpacity={0.7}
+                  onPress={() => {
+                    Haptics.selectionAsync();
+                    setShowAllLogs((prev) => !prev);
+                  }}>
+                  <Text style={styles.sectionMetaAction}>
+                    {showAllLogs ? 'Filter by date' : 'Show all'}
+                  </Text>
+                </TouchableOpacity>
               </View>
 
               {isInitialLoading && recentSessions.length === 0 ? (
@@ -398,24 +432,24 @@ export default function WorkoutScreen() {
                     </View>
                   </SkeletonCard>
                 </View>
-              ) : recentSessions.length === 0 ? (
+              ) : filteredRecentSessions.length === 0 ? (
                 <View style={styles.emptyLogCard}>
-                  <Text style={styles.emptyLogTitle}>No completed sessions yet</Text>
+                  <Text style={styles.emptyLogTitle}>
+                    {showAllLogs
+                      ? 'No completed sessions yet'
+                      : `No workouts on ${selectedCalendarItem?.day || ''} ${selectedCalendarItem?.date || ''}`}
+                  </Text>
                   <Text style={styles.emptyLogSub}>
-                    Completed workouts will appear here with total volume and duration.
+                    {showAllLogs
+                      ? 'Completed workouts will appear here with total volume and duration.'
+                      : 'Tap another date with a red dot or tap "Show all" to view all sessions.'}
                   </Text>
                 </View>
               ) : (
                 <View style={styles.logList}>
-                  {recentSessions.slice(0, 5).map((sess, idx, arr) => {
+                  {filteredRecentSessions.slice(0, 10).map((sess, idx, arr) => {
                     const isLast = idx === arr.length - 1;
-                    const dateObj = sess.started_at
-                      ? new Date(sess.started_at)
-                      : new Date();
-                    const dateFormatted = dateObj.toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric',
-                    });
+                    const dateFormatted = formatLocalShortDate(sess.started_at);
                     const durationMin = Math.max(
                       1,
                       Math.round((Number(sess.duration_seconds) || 0) / 60)
@@ -544,7 +578,7 @@ export default function WorkoutScreen() {
                         onPress={() => handleStartPreset(routine)}
                         style={styles.routinePlayBtnWrapper}>
                         <LinearGradient
-                          colors={['#E63950', '#BE3144']}
+                          colors={[...GRADIENTS.primaryCtaSoft]}
                           start={{ x: 0, y: 0 }}
                           end={{ x: 1, y: 0 }}
                           style={styles.splitPlayButton}>
@@ -613,12 +647,13 @@ export default function WorkoutScreen() {
                 </Text>
                 <Text style={styles.modalSubtitle}>
                   {selectedLogSession?.started_at
-                    ? new Date(selectedLogSession.started_at).toLocaleDateString('en-US', {
-                        weekday: 'short',
-                        month: 'short',
-                        day: 'numeric',
-                      })
-                    : ''}
+                      ? (() => {
+                        const d = new Date(selectedLogSession.started_at);
+                        return Number.isNaN(d.getTime())
+                          ? ''
+                          : `${SHORT_DAYS[d.getDay()]}, ${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}`;
+                      })()
+                      : ''}
                   {' • '}
                   {Math.max(
                     1,
@@ -1139,18 +1174,23 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   logTitle: {
+    fontFamily: FONTS.bold,
     color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '700',
   },
   logMeta: {
+    fontFamily: FONTS.medium,
     color: '#71717A',
     fontSize: 11,
-    fontWeight: '500',
     marginTop: 2,
   },
   logVolumeCol: {
     alignItems: 'flex-end',
+  },
+  sectionMetaAction: {
+    color: '#BE3144',
+    fontSize: 12,
+    fontWeight: '700',
   },
   logVolumeRow: {
     flexDirection: 'row',
@@ -1195,14 +1235,14 @@ const styles = StyleSheet.create({
     borderBottomColor: '#1C1C22',
   },
   modalTitle: {
+    fontFamily: FONTS.extrabold,
     color: '#FFFFFF',
     fontSize: 18,
-    fontWeight: '800',
   },
   modalSubtitle: {
+    fontFamily: FONTS.medium,
     color: '#8E8E93',
     fontSize: 12,
-    fontWeight: '500',
     marginTop: 3,
   },
   modalCloseBtn: {

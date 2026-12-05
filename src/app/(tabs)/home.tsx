@@ -16,6 +16,8 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
+import { FONTS } from '@/constants/typography';
+import { GRADIENTS } from '@/constants/gradients';
 import { useHasActiveWorkout } from '@/features/workout/components/ActiveWorkoutFloatingBar';
 
 export default function HomeScreen() {
@@ -150,7 +152,7 @@ export default function HomeScreen() {
               />
             ) : (
               <LinearGradient
-                colors={['#24242A', '#121214']}
+                colors={[...GRADIENTS.neutralAvatar]}
                 style={[styles.avatarImage, styles.avatarFallback]}>
                 <Text style={styles.avatarInitials}>
                   {dashboard.initials || (dashboard.athleteName || 'GX').slice(0, 2).toUpperCase()}
@@ -211,76 +213,90 @@ export default function HomeScreen() {
         <View style={styles.sectionContainer}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>{"Today's Workout"}</Text>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => {
+                Haptics.selectionAsync();
+                router.push('/(tabs)/workout');
+              }}>
+              <Text style={styles.recentSeeAllText}>View all</Text>
+            </TouchableOpacity>
           </View>
 
-          <View style={styles.workoutCard}>
-            {/* Subtle atmospheric corner accent glow */}
+          <TouchableOpacity
+            activeOpacity={0.94}
+            onPress={handleStartWorkout}
+            style={styles.workoutCard}
+            accessibilityRole="button"
+            accessibilityLabel={
+              dashboard.hasCustomSplit ? 'Start workout' : 'Go to Workout tab'
+            }>
+            {/* Base Dark Crimson Backdrop */}
             <LinearGradient
-              colors={['rgba(190, 49, 68, 0.16)', 'rgba(190, 49, 68, 0.03)', 'transparent']}
-              locations={[0, 0.45, 1]}
-              start={{ x: 1, y: 0 }}
-              end={{ x: 0.1, y: 0.85 }}
+              colors={[...GRADIENTS.heroBackdrop]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
               style={StyleSheet.absoluteFill}
               pointerEvents="none"
             />
 
-            {/* Header: Title & Duration */}
-            <View style={styles.workoutHeaderRow}>
-              <Text style={styles.workoutTitle}>
+            {/* Right-aligned Athlete Editorial Image */}
+            <Image
+              source={require('@/assets/images/hero-workout-athlete.jpg')}
+              style={styles.workoutHeroImage}
+              contentFit="cover"
+              contentPosition="right center"
+            />
+
+            {/* Smooth Left-to-Right Scrim so left typography stays crisp */}
+            <LinearGradient
+              colors={[...GRADIENTS.heroScrim]}
+              locations={[0, 0.52, 1]}
+              start={{ x: 0, y: 0.5 }}
+              end={{ x: 1, y: 0.5 }}
+              style={StyleSheet.absoluteFill}
+              pointerEvents="none"
+            />
+
+            {/* Left Editorial Content Stack */}
+            <View style={styles.workoutHeroContent}>
+              <View style={styles.workoutKickerRow}>
+                <Ionicons name="barbell-outline" size={13} color="#E63950" />
+                <Text style={styles.workoutKickerText}>
+                  {dashboard.hasCustomSplit ? 'ACTIVE ROUTINE' : 'TRAINING SETUP'}
+                </Text>
+              </View>
+
+              <Text style={styles.workoutTitle} numberOfLines={2}>
                 {dashboard.hasCustomSplit
                   ? dashboard.todayWorkoutTitle
-                  : 'No Training Split Yet'}
+                  : 'Build Your Routine'}
               </Text>
-              {dashboard.hasCustomSplit && dashboard.todayWorkoutDuration ? (
-                <View style={styles.workoutDurationInline}>
-                  <Ionicons name="time-outline" size={13} color="#8E8E93" />
-                  <Text style={styles.workoutDurationText}>
-                    {dashboard.todayWorkoutDuration}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
 
-            {/* Exercise Movements Horizontal Wrap Cards */}
-            {dashboard.hasCustomSplit && dashboard.todayExercises.length > 0 ? (
-              <View style={styles.exerciseCardsRowWrap}>
-                {dashboard.todayExercises.map((name, idx) => (
-                  <View key={idx} style={styles.exerciseCard}>
-                    <Text style={styles.exerciseNameText}>{name}</Text>
-                  </View>
-                ))}
-              </View>
-            ) : (
-              <Text style={{ color: '#8E8E93', fontSize: 13, lineHeight: 19, marginBottom: 14 }}>
-                Create a training split in the Workout tab so your scheduled routine appears here.
-              </Text>
-            )}
-
-            {/* Start Workout / Create Split Button */}
-            <TouchableOpacity
-              activeOpacity={0.88}
-              onPress={handleStartWorkout}
-              style={styles.startWorkoutButton}
-              accessibilityRole="button"
-              accessibilityLabel={
-                dashboard.hasCustomSplit ? 'Start workout' : 'Go to Workout tab'
-              }>
-              <LinearGradient
-                colors={['#E63950', '#BE3144']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={styles.startWorkoutGradient}>
-                <Text style={styles.startWorkoutText}>
-                  {dashboard.hasCustomSplit ? 'Start Workout' : 'Create Routine in Workout'}
+              <View style={styles.workoutMetaRow}>
+                <Ionicons name="time-outline" size={13} color="#D4D4D8" />
+                <Text style={styles.workoutDurationText} numberOfLines={1}>
+                  {dashboard.hasCustomSplit
+                    ? `${dashboard.todayWorkoutDuration || '45 min'} • ${dashboard.todayExercises.length} exercises`
+                    : 'Create a routine in Workout'}
                 </Text>
-                <Ionicons
-                  name={dashboard.hasCustomSplit ? 'play' : 'arrow-forward'}
-                  size={12}
-                  color="#FFFFFF"
-                />
-              </LinearGradient>
-            </TouchableOpacity>
-          </View>
+              </View>
+
+              {/* Pill-shaped Dark CTA Button with Circular White Play Icon */}
+              <View style={styles.startWorkoutPill}>
+                <Text style={styles.startWorkoutText}>
+                  {dashboard.hasCustomSplit ? 'Start Workout' : 'Create Routine'}
+                </Text>
+                <View style={styles.startPlayCircle}>
+                  <Ionicons
+                    name={dashboard.hasCustomSplit ? 'play' : 'arrow-forward'}
+                    size={11}
+                    color="#0A0A0D"
+                  />
+                </View>
+              </View>
+            </View>
+          </TouchableOpacity>
         </View>
 
         {/* 3. Section: Weekly Volume (Dynamic from Database) */}
@@ -406,10 +422,13 @@ export default function HomeScreen() {
                     {dashboard.lastSession.title}
                   </Text>
                   <Text style={styles.recentMeta}>
-                    {new Date(dashboard.lastSession.startedAt).toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric',
-                    })}{' '}
+                    {(() => {
+                      const d = new Date(dashboard.lastSession.startedAt);
+                      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                      return Number.isNaN(d.getTime())
+                        ? ''
+                        : `${months[d.getMonth()]} ${d.getDate()}`;
+                    })()}{' '}
                     • {dashboard.lastSession.durationMinutes} min
                   </Text>
                 </View>
@@ -475,15 +494,15 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   greetingTitle: {
+    fontFamily: FONTS.extrabold,
     color: '#FFFFFF',
     fontSize: 22,
-    fontWeight: '800',
     letterSpacing: -0.4,
   },
   greetingSubtitle: {
+    fontFamily: FONTS.medium,
     color: '#8E8E93',
     fontSize: 13,
-    fontWeight: '500',
     marginTop: 2,
   },
   avatarButton: {
@@ -591,9 +610,9 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   sectionTitle: {
+    fontFamily: FONTS.bold,
     color: '#FFFFFF',
     fontSize: 16,
-    fontWeight: '800',
     letterSpacing: -0.2,
   },
   goalPill: {
@@ -617,72 +636,88 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   workoutCard: {
-    backgroundColor: '#0F0F11',
+    backgroundColor: '#14080B',
     borderRadius: 24,
     borderCurve: 'continuous',
     borderWidth: 1,
-    borderColor: '#1E1E24',
-    padding: 16,
+    borderColor: 'rgba(190, 49, 68, 0.32)',
+    minHeight: 192,
+    paddingHorizontal: 18,
+    paddingVertical: 18,
     overflow: 'hidden',
     position: 'relative',
-  },
-  workoutHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 14,
   },
-  workoutTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '800',
-    letterSpacing: -0.3,
+  workoutHeroImage: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: '68%',
+    height: '100%',
   },
-  workoutDurationInline: {
+  workoutHeroContent: {
+    zIndex: 2,
+    maxWidth: '66%',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  workoutKickerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-  },
-  workoutDurationText: {
-    color: '#8E8E93',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  exerciseCardsRowWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 7,
-    marginBottom: 16,
-  },
-  exerciseCard: {
-    backgroundColor: '#141414',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#24242A',
-  },
-  exerciseNameText: {
-    color: '#FFFFFF',
-    fontSize: 12.5,
-    fontWeight: '600',
-  },
-  startWorkoutButton: {
-    borderRadius: 14,
-    overflow: 'hidden',
-  },
-  startWorkoutGradient: {
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
     gap: 6,
   },
-  startWorkoutText: {
+  workoutKickerText: {
+    fontFamily: FONTS.bold,
+    color: '#F4A2AD',
+    fontSize: 11,
+    letterSpacing: 0.7,
+    textTransform: 'uppercase',
+  },
+  workoutTitle: {
+    fontFamily: FONTS.extrabold,
     color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '800',
-    letterSpacing: 0.2,
+    fontSize: 23,
+    lineHeight: 27,
+    letterSpacing: -0.5,
+  },
+  workoutMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 4,
+  },
+  workoutDurationText: {
+    fontFamily: FONTS.medium,
+    color: '#D4D4D8',
+    fontSize: 12,
+  },
+  startWorkoutPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#09090C',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderRadius: 999,
+    paddingLeft: 16,
+    paddingRight: 6,
+    paddingVertical: 6,
+  },
+  startWorkoutText: {
+    fontFamily: FONTS.bold,
+    color: '#FFFFFF',
+    fontSize: 13,
+    letterSpacing: 0.1,
+  },
+  startPlayCircle: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   chartCard: {
     backgroundColor: '#000000',
@@ -830,15 +865,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   recentTitle: {
+    fontFamily: FONTS.bold,
     color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '800',
     letterSpacing: -0.2,
   },
   recentMeta: {
+    fontFamily: FONTS.medium,
     color: '#8E8E93',
     fontSize: 12,
-    fontWeight: '500',
     marginTop: 2,
   },
   recentRight: {
@@ -847,9 +882,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   recentVolumeValue: {
+    fontFamily: FONTS.extrabold,
     color: '#E4E4E7',
     fontSize: 13,
-    fontWeight: '800',
   },
   recentEmptyCard: {
     backgroundColor: '#0A0A0D',

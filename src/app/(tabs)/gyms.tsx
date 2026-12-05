@@ -14,6 +14,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
+import { GRADIENTS } from '@/constants/gradients';
 import * as Haptics from '@/utils/haptics';
 import { useGymList } from '@/features/gyms/hooks/useGymList';
 import { GymItem } from '@/features/gyms/types/gym.types';
@@ -200,7 +201,7 @@ export default function GymsScreen() {
                     transition={250}
                   />
                   <LinearGradient
-                    colors={['rgba(0,0,0,0.25)', 'transparent', 'rgba(10,10,10,0.96)']}
+                    colors={[...GRADIENTS.imageScrim]}
                     style={StyleSheet.absoluteFill}
                   />
                   <View style={styles.featuredBadge}>

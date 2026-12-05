@@ -4,6 +4,7 @@ import * as Haptics from '@/utils/haptics';
 import { Tabs } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FONTS } from '@/constants/typography';
 import { ActiveWorkoutFloatingBar } from '@/features/workout/components/ActiveWorkoutFloatingBar';
 
 function TabIcon({
@@ -85,8 +86,8 @@ export default function TabLayout() {
           },
 
           tabBarLabelStyle: {
+            fontFamily: FONTS.bold,
             fontSize: 10,
-            fontWeight: '800',
             letterSpacing: 0.2,
             marginTop: 3,
             lineHeight: 12,

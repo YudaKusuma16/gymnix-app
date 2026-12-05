@@ -3,6 +3,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
+import { GRADIENTS } from '@/constants/gradients';
 import { AthleteProfile } from '../types/profile.types';
 
 interface ProfileHeroCardProps {
@@ -34,10 +35,10 @@ export const ProfileHeroCard = React.memo(function ProfileHeroCard({
     <View style={styles.cardContainer}>
       {/* Background Subtle Gradient Accent */}
       <LinearGradient
-        colors={['rgba(190, 49, 68, 0.16)', 'rgba(190, 49, 68, 0.03)', 'transparent']}
-        locations={[0, 0.35, 1]}
+        colors={[...GRADIENTS.cardGlow]}
+        locations={[0, 0.45, 1]}
         start={{ x: 1, y: 0 }}
-        end={{ x: 0.2, y: 0.8 }}
+        end={{ x: 0.15, y: 0.85 }}
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
@@ -55,7 +56,7 @@ export const ProfileHeroCard = React.memo(function ProfileHeroCard({
             />
           ) : (
             <LinearGradient
-              colors={['#24242A', '#121214']}
+              colors={[...GRADIENTS.neutralAvatar]}
               style={styles.avatarBackground}>
               <Text style={styles.avatarInitials}>{profile.initials}</Text>
             </LinearGradient>
@@ -96,7 +97,7 @@ export const ProfileHeroCard = React.memo(function ProfileHeroCard({
           accessibilityRole="button"
           accessibilityLabel="Sign In to Sync">
           <LinearGradient
-            colors={['#BE3144', '#991B28']}
+            colors={[...GRADIENTS.primaryCtaSoft]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
             style={styles.signInSyncGradient}>
