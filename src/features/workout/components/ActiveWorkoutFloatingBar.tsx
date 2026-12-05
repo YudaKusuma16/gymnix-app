@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   Animated,
   GestureResponderHandlers,
   PanResponder,
@@ -11,6 +10,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -85,6 +85,7 @@ export function ActiveWorkoutFloatingBar({
     formatSeconds(workoutService.getActiveSessionElapsedSeconds())
   );
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState<boolean>(false);
   const [expandedTop, setExpandedTop] = useState<number>(120);
 
   const minY = insets.top + 8;
@@ -253,21 +254,13 @@ export function ActiveWorkoutFloatingBar({
 
   const handleDeletePress = () => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    Alert.alert(
-      'Delete Active Workout?',
-      'Are you sure you want to discard this workout session? Unsaved progress will be removed.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            setIsExpanded(false);
-            await workoutService.cancelSession(activeSession.id);
-          },
-        },
-      ]
-    );
+    setShowDeleteConfirm(true);
+  };
+
+  const confirmDeleteActiveWorkout = async () => {
+    setShowDeleteConfirm(false);
+    setIsExpanded(false);
+    await workoutService.cancelSession(activeSession.id);
   };
 
   const handleCollapse = () => {
@@ -375,6 +368,18 @@ export function ActiveWorkoutFloatingBar({
             </View>
           </View>
         </View>
+
+        <ConfirmModal
+          visible={showDeleteConfirm}
+          title="Delete Active Workout?"
+          message="Are you sure you want to discard this workout session? Unsaved progress will be removed."
+          confirmLabel="Delete"
+          cancelLabel="Cancel"
+          destructive
+          icon="trash-outline"
+          onConfirm={confirmDeleteActiveWorkout}
+          onCancel={() => setShowDeleteConfirm(false)}
+        />
       </View>
     );
   }

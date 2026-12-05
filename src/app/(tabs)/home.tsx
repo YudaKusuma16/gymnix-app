@@ -34,6 +34,7 @@ export default function HomeScreen() {
     todayWorkoutTitle: '',
     todayWorkoutDuration: '',
     todayExercises: [],
+    lastSession: null,
     weeklyVolume: [
       { day: 'Mon', value: '0', numeric: 0, heightPercent: 16 },
       { day: 'Tue', value: '0', numeric: 0, heightPercent: 16 },
@@ -189,6 +190,19 @@ export default function HomeScreen() {
                   <Skeleton width="34%" height={28} />
                 </View>
                 <Skeleton width="100%" height={120} borderRadius={12} style={{ marginTop: 18 }} />
+              </SkeletonCard>
+            </View>
+
+            <View style={styles.sectionContainer}>
+              <Skeleton width="36%" height={18} style={{ marginBottom: 12 }} />
+              <SkeletonCard height={92}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <View style={{ gap: 8, flex: 1 }}>
+                    <Skeleton width="54%" height={16} />
+                    <Skeleton width="40%" height={13} />
+                  </View>
+                  <Skeleton width={68} height={28} borderRadius={8} />
+                </View>
               </SkeletonCard>
             </View>
           </View>
@@ -357,6 +371,83 @@ export default function HomeScreen() {
               </View>
             </View>
           </View>
+        </View>
+
+        {/* 4. Section: Recent Session */}
+        <View style={styles.sectionContainer}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Recent Session</Text>
+            {dashboard.lastSession && (
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  router.push('/(tabs)/workout');
+                }}>
+                <Text style={styles.recentSeeAllText}>View All</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {dashboard.lastSession ? (
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => {
+                Haptics.selectionAsync();
+                router.push('/(tabs)/workout');
+              }}
+              style={styles.recentCard}>
+              <View style={styles.recentLeft}>
+                <View style={styles.recentIconBox}>
+                  <Ionicons name="checkmark-done" size={16} color="#BE3144" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.recentTitle} numberOfLines={1}>
+                    {dashboard.lastSession.title}
+                  </Text>
+                  <Text style={styles.recentMeta}>
+                    {new Date(dashboard.lastSession.startedAt).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                    })}{' '}
+                    • {dashboard.lastSession.durationMinutes} min
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.recentRight}>
+                <Text style={styles.recentVolumeValue}>
+                  {dashboard.lastSession.totalVolumeKg.toLocaleString()} kg
+                </Text>
+                <Ionicons name="chevron-forward" size={14} color="#71717A" />
+              </View>
+            </TouchableOpacity>
+          ) : (
+            <View style={styles.recentEmptyCard}>
+              <View style={styles.recentEmptyTop}>
+                <View style={styles.recentEmptyIconBox}>
+                  <Ionicons name="barbell-outline" size={16} color="#71717A" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.recentEmptyTitle}>Belum ada sesi selesai</Text>
+                  <Text style={styles.recentEmptySub}>
+                    Selesaikan latihan pertamamu untuk melihat ringkasan progres di sini.
+                  </Text>
+                </View>
+              </View>
+
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  router.push('/exercise-list');
+                }}
+                style={styles.recentEmptyBtn}>
+                <Ionicons name="compass-outline" size={14} color="#FFFFFF" />
+                <Text style={styles.recentEmptyBtnText}>Exercise Library</Text>
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
           </>
         )}
@@ -703,5 +794,112 @@ const styles = StyleSheet.create({
   barDayLabelActive: {
     color: '#FFFFFF',
     fontWeight: '900',
+  },
+  recentSeeAllText: {
+    color: '#BE3144',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  recentCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#0A0A0D',
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: '#1E1E24',
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+  },
+  recentLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+    paddingRight: 8,
+  },
+  recentIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: 'rgba(190, 49, 68, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(190, 49, 68, 0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recentTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  recentMeta: {
+    color: '#8E8E93',
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  recentRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  recentVolumeValue: {
+    color: '#E4E4E7',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  recentEmptyCard: {
+    backgroundColor: '#0A0A0D',
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: '#1E1E24',
+    padding: 16,
+    gap: 14,
+  },
+  recentEmptyTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  recentEmptyIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: '#141418',
+    borderWidth: 1,
+    borderColor: '#222228',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recentEmptyTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  recentEmptySub: {
+    color: '#8E8E93',
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  recentEmptyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#16161B',
+    borderWidth: 1,
+    borderColor: '#27272F',
+    borderRadius: 12,
+    paddingVertical: 10,
+  },
+  recentEmptyBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

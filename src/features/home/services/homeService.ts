@@ -12,6 +12,14 @@ export interface VolumeDay {
   heightPercent: number; // 0 - 100
 }
 
+export interface RecentSessionSummary {
+  id: string;
+  title: string;
+  startedAt: string;
+  durationMinutes: number;
+  totalVolumeKg: number;
+}
+
 export interface HomeDashboardData {
   athleteName: string;
   avatarUrl: string | null;
@@ -21,6 +29,7 @@ export interface HomeDashboardData {
   todayWorkoutTitle: string;
   todayWorkoutDuration: string;
   todayExercises: string[];
+  lastSession: RecentSessionSummary | null;
   weeklyVolume: VolumeDay[];
   totalWeeklyVolumeKg: number;
   totalWeeklySets: number;
@@ -104,6 +113,23 @@ export const homeService = {
       };
     });
 
+    const completedSessions = (history || []).filter(
+      (s: any) => !s.status || s.status === 'completed'
+    );
+    const latest = completedSessions.length > 0 ? completedSessions[0] : null;
+    const lastSession: RecentSessionSummary | null = latest
+      ? {
+          id: latest.id,
+          title: latest.title || 'Workout Session',
+          startedAt: latest.started_at,
+          durationMinutes: Math.max(
+            1,
+            Math.round((Number(latest.duration_seconds) || 0) / 60)
+          ),
+          totalVolumeKg: Math.round(Number(latest.total_volume_kg) || 0),
+        }
+      : null;
+
     return {
       athleteName,
       avatarUrl,
@@ -113,6 +139,7 @@ export const homeService = {
       todayWorkoutTitle,
       todayWorkoutDuration,
       todayExercises,
+      lastSession,
       weeklyVolume,
       totalWeeklyVolumeKg,
       totalWeeklySets,

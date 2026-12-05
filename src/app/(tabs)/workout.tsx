@@ -1,4 +1,5 @@
 import { ActionSheetModal } from '@/components/ui/ActionSheetModal';
+import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
 import { exerciseService } from '@/features/exercises/services/exerciseService';
 import type { ExerciseItem } from '@/features/exercises/types/exercise.types';
@@ -14,7 +15,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -40,6 +41,13 @@ export default function WorkoutScreen() {
       workoutService.getActiveSession()
     );
   const [recentSessions, setRecentSessions] = useState<any[]>([]);
+  const [selectedLogSession, setSelectedLogSession] = useState<any | null>(null);
+  const [selectedLogGroups, setSelectedLogGroups] = useState<
+    {
+      exerciseName: string;
+      sets: { setNumber: number; weightKg: number; reps: number; completed: boolean }[];
+    }[]
+  >([]);
   const [allExercises, setAllExercises] = useState<ExerciseItem[]>(() =>
     exerciseService.getCachedSync()
   );
@@ -48,6 +56,7 @@ export default function WorkoutScreen() {
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'train' | 'routine'>('train');
   const [menuRoutine, setMenuRoutine] = useState<CustomSplitItem | null>(null);
+  const [routineToDelete, setRoutineToDelete] = useState<CustomSplitItem | null>(null);
 
   useEffect(() => {
     const unsubscribe = workoutService.subscribeActiveSession((session) => {
@@ -93,6 +102,37 @@ export default function WorkoutScreen() {
       loadWorkoutData();
     }, [loadWorkoutData])
   );
+
+  const handleOpenLogDetail = useCallback((sess: any) => {
+    Haptics.selectionAsync();
+    const rawSets = sess?.id ? workoutService.getSessionSets(sess.id) : [];
+    const groupedMap = new Map<
+      string,
+      { setNumber: number; weightKg: number; reps: number; completed: boolean }[]
+    >();
+
+    for (const s of rawSets) {
+      const parts = String(s.logId || '').split('_log_');
+      const rawKey = parts[1] || 'Primary Exercise';
+      const exName = rawKey === 'primary' ? 'Primary Exercise' : rawKey;
+      const list = groupedMap.get(exName) || [];
+      list.push({
+        setNumber: s.setNumber,
+        weightKg: Number(s.weightKg) || 0,
+        reps: Number(s.reps) || 0,
+        completed: Boolean(s.completed),
+      });
+      groupedMap.set(exName, list);
+    }
+
+    const groups = Array.from(groupedMap.entries()).map(([exerciseName, sets]) => ({
+      exerciseName,
+      sets: sets.sort((a, b) => a.setNumber - b.setNumber),
+    }));
+
+    setSelectedLogGroups(groups);
+    setSelectedLogSession(sess);
+  }, []);
 
   const handleResumeSession = () => {
     if (!activeSession) return;
@@ -141,21 +181,15 @@ export default function WorkoutScreen() {
 
   const handleDeleteRoutine = (routine: CustomSplitItem) => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    Alert.alert(
-      'Hapus Routine?',
-      `Yakin ingin menghapus "${routine.title}" dari daftar routine kamu?`,
-      [
-        { text: 'Batal', style: 'cancel' },
-        {
-          text: 'Hapus',
-          style: 'destructive',
-          onPress: async () => {
-            await workoutService.deleteCustomSplit(routine.id);
-            setCustomRoutines((prev) => prev.filter((r) => r.id !== routine.id));
-          },
-        },
-      ]
-    );
+    setRoutineToDelete(routine);
+  };
+
+  const confirmDeleteRoutine = async () => {
+    if (!routineToDelete) return;
+    const target = routineToDelete;
+    setRoutineToDelete(null);
+    await workoutService.deleteCustomSplit(target.id);
+    setCustomRoutines((prev) => prev.filter((r) => r.id !== target.id));
   };
 
   return (
@@ -389,8 +423,10 @@ export default function WorkoutScreen() {
                     const volumeKg = Number(sess.total_volume_kg) || 0;
 
                     return (
-                      <View
+                      <TouchableOpacity
                         key={sess.id || idx}
+                        activeOpacity={0.75}
+                        onPress={() => handleOpenLogDetail(sess)}
                         style={[styles.logRowCard, !isLast && styles.listRowDivider]}>
                         <View style={styles.logDateBadge}>
                           <Text style={styles.logDateText}>{dateFormatted}</Text>
@@ -405,13 +441,16 @@ export default function WorkoutScreen() {
                           </Text>
                         </View>
 
-                        <View style={styles.logVolumeCol}>
-                          <Text style={styles.logVolumeValue}>
-                            {volumeKg.toLocaleString()}
-                          </Text>
-                          <Text style={styles.logVolumeUnit}>KG VOL</Text>
+                        <View style={styles.logVolumeRow}>
+                          <View style={styles.logVolumeCol}>
+                            <Text style={styles.logVolumeValue}>
+                              {volumeKg.toLocaleString()}
+                            </Text>
+                            <Text style={styles.logVolumeUnit}>KG VOL</Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={14} color="#52525B" />
                         </View>
-                      </View>
+                      </TouchableOpacity>
                     );
                   })}
                 </View>
@@ -545,6 +584,112 @@ export default function WorkoutScreen() {
           },
         ]}
       />
+
+      {/* Reusable Dark Confirmation Modal for Deleting Routine */}
+      <ConfirmModal
+        visible={routineToDelete !== null}
+        title="Hapus Routine?"
+        message={`Yakin ingin menghapus "${routineToDelete?.title || ''}" dari daftar routine kamu?`}
+        confirmLabel="Hapus"
+        cancelLabel="Batal"
+        destructive
+        icon="trash-outline"
+        onConfirm={confirmDeleteRoutine}
+        onCancel={() => setRoutineToDelete(null)}
+      />
+
+      {/* Session History Detail Modal */}
+      <Modal
+        visible={selectedLogSession !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelectedLogSession(null)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <View style={styles.flexOne}>
+                <Text style={styles.modalTitle} numberOfLines={1}>
+                  {selectedLogSession?.title || 'Workout Session'}
+                </Text>
+                <Text style={styles.modalSubtitle}>
+                  {selectedLogSession?.started_at
+                    ? new Date(selectedLogSession.started_at).toLocaleDateString('en-US', {
+                        weekday: 'short',
+                        month: 'short',
+                        day: 'numeric',
+                      })
+                    : ''}
+                  {' • '}
+                  {Math.max(
+                    1,
+                    Math.round((Number(selectedLogSession?.duration_seconds) || 0) / 60)
+                  )}{' '}
+                  min
+                  {' • '}
+                  {(Number(selectedLogSession?.total_volume_kg) || 0).toLocaleString()} kg vol
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                onPress={() => setSelectedLogSession(null)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                style={styles.modalCloseBtn}>
+                <Ionicons name="close" size={18} color="#A1A1AA" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              style={styles.modalBody}
+              contentContainerStyle={{ gap: 12, paddingBottom: 12 }}>
+              {selectedLogGroups.length === 0 ? (
+                <View style={styles.modalEmptyBox}>
+                  <Ionicons name="barbell-outline" size={22} color="#52525B" />
+                  <Text style={styles.modalEmptyTitle}>No detailed sets logged</Text>
+                  <Text style={styles.modalEmptySub}>
+                    {selectedLogSession?.notes ||
+                      'Check off sets (✓) with KG & REPS during a workout to see per-set history here.'}
+                  </Text>
+                </View>
+              ) : (
+                selectedLogGroups.map((group, gIdx) => (
+                  <View key={`${group.exerciseName}_${gIdx}`} style={styles.modalGroupCard}>
+                    <Text style={styles.modalGroupTitle}>{group.exerciseName}</Text>
+                    <View style={styles.modalSetHeader}>
+                      <Text style={[styles.modalSetHeaderText, { width: 42 }]}>SET</Text>
+                      <Text style={[styles.modalSetHeaderText, { flex: 1 }]}>WEIGHT</Text>
+                      <Text style={[styles.modalSetHeaderText, { flex: 1 }]}>REPS</Text>
+                      <Text style={[styles.modalSetHeaderText, { width: 52, textAlign: 'right' }]}>
+                        STATUS
+                      </Text>
+                    </View>
+                    {group.sets.map((s) => (
+                      <View key={s.setNumber} style={styles.modalSetRow}>
+                        <Text style={[styles.modalSetCell, { width: 42, color: '#A1A1AA' }]}>
+                          {s.setNumber}
+                        </Text>
+                        <Text style={[styles.modalSetCell, { flex: 1 }]}>
+                          {s.weightKg} kg
+                        </Text>
+                        <Text style={[styles.modalSetCell, { flex: 1 }]}>
+                          {s.reps} reps
+                        </Text>
+                        <View style={{ width: 52, alignItems: 'flex-end' }}>
+                          <Ionicons
+                            name={s.completed ? 'checkmark-circle' : 'ellipse-outline'}
+                            size={15}
+                            color={s.completed ? '#10B981' : '#52525B'}
+                          />
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -1007,6 +1152,11 @@ const styles = StyleSheet.create({
   logVolumeCol: {
     alignItems: 'flex-end',
   },
+  logVolumeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   logVolumeValue: {
     color: '#FFFFFF',
     fontSize: 14,
@@ -1019,5 +1169,109 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.5,
     marginTop: 1,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
+    justifyContent: 'flex-end',
+  },
+  modalCard: {
+    backgroundColor: '#0A0A0D',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderColor: '#222228',
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 28,
+    maxHeight: '78%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1C1C22',
+  },
+  modalTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  modalSubtitle: {
+    color: '#8E8E93',
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 3,
+  },
+  modalCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#16161B',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalBody: {
+    marginTop: 14,
+  },
+  modalEmptyBox: {
+    backgroundColor: '#111115',
+    borderWidth: 1,
+    borderColor: '#1E1E24',
+    borderRadius: 16,
+    padding: 20,
+    alignItems: 'center',
+    gap: 6,
+  },
+  modalEmptyTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: 4,
+  },
+  modalEmptySub: {
+    color: '#8E8E93',
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  modalGroupCard: {
+    backgroundColor: '#111115',
+    borderWidth: 1,
+    borderColor: '#1E1E24',
+    borderRadius: 16,
+    padding: 14,
+  },
+  modalGroupTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: 10,
+  },
+  modalSetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1D1D24',
+    marginBottom: 4,
+  },
+  modalSetHeaderText: {
+    color: '#71717A',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  modalSetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 7,
+  },
+  modalSetCell: {
+    color: '#E4E4E7',
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

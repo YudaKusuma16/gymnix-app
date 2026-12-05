@@ -17,6 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { ActionSheetModal } from '@/components/ui/ActionSheetModal';
+import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import {
   WheelPickerModal,
   WheelPickerOption,
@@ -64,6 +65,11 @@ export default function WorkoutActiveScreen() {
     toggleSessionPause,
     handleFinishWorkout,
     handleCancelWorkout,
+    activeConfirmModal,
+    workoutSummary,
+    confirmFinishWorkout,
+    confirmDiscardWorkout,
+    closeConfirmModal,
   } = useActiveWorkout();
 
   // Independent minimize/maximize state per exercise (all expanded by default)
@@ -625,6 +631,30 @@ export default function WorkoutActiveScreen() {
         }}
         onClose={() => setRestPickerTarget(null)}
         confirmLabel="Done"
+      />
+
+      {/* Reusable Dark Confirmation Modals (Finish / Discard Workout) */}
+      <ConfirmModal
+        visible={activeConfirmModal === 'finish'}
+        title="Workout Complete!"
+        message={`Great job! You finished your workout in ${workoutSummary.minutes} minutes with ${workoutSummary.completedSetsCount} sets (${workoutSummary.totalVolumeKg.toLocaleString()} kg total volume).`}
+        confirmLabel="Save & Exit"
+        cancelLabel="Keep Training"
+        icon="trophy-outline"
+        onConfirm={confirmFinishWorkout}
+        onCancel={closeConfirmModal}
+      />
+
+      <ConfirmModal
+        visible={activeConfirmModal === 'discard'}
+        title="Discard Workout?"
+        message="Are you sure you want to stop? Current session progress and timer will be reset."
+        confirmLabel="Discard Workout"
+        cancelLabel="Keep Going"
+        destructive
+        icon="trash-outline"
+        onConfirm={confirmDiscardWorkout}
+        onCancel={closeConfirmModal}
       />
         </SafeAreaView>
       </Animated.View>

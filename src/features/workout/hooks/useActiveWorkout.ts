@@ -1,5 +1,4 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
-import { Alert } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from '@/utils/haptics';
 import { NextExerciseItem, SetRecord } from '../types/workout.types';
@@ -450,93 +449,113 @@ export function useActiveWorkout() {
     }
   };
 
-  const handleFinishWorkout = () => {
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    const allSets = Object.values(exerciseSets).flat();
-    const completedSets = allSets.filter((s) => s.completed);
-    const totalVolumeKg = completedSets.reduce(
-      (sum, s) => sum + (parseFloat(s.weight) || 0) * (parseInt(s.reps, 10) || 0),
-      0
-    );
+    const [activeConfirmModal, setActiveConfirmModal] = useState<'finish' | 'discard' | null>(null);
 
-    Alert.alert(
-      'Workout Complete! 💪',
-      `Great job! You finished your workout in ${Math.floor(elapsedSeconds / 60)} minutes with ${
-        completedSets.length
-      } sets (${totalVolumeKg.toLocaleString()} kg total volume).`,
-      [
-        {
-          text: 'Save & Exit',
-          onPress: async () => {
-            isTerminatedRef.current = true;
-            await workoutService.logSession({
-              id: sessionId,
-              title: workoutTitle,
-              durationSeconds: elapsedSeconds,
-              totalVolumeKg,
-              completedSetsCount: completedSets.length,
-              finishedAt: new Date().toISOString(),
+    const workoutSummary = useMemo(() => {
+      const allSets = Object.values(exerciseSets).flat();
+      const completedSets = allSets.filter((s) => s.completed);
+      const totalVolumeKg = completedSets.reduce(
+        (sum, s) => sum + (parseFloat(s.weight) || 0) * (parseInt(s.reps, 10) || 0),
+        0
+      );
+      return {
+        minutes: Math.floor(elapsedSeconds / 60),
+        completedSetsCount: completedSets.length,
+        totalVolumeKg,
+      };
+    }, [exerciseSets, elapsedSeconds]);
+
+    const handleFinishWorkout = () => {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setActiveConfirmModal('finish');
+    };
+
+    const confirmFinishWorkout = async () => {
+      setActiveConfirmModal(null);
+      isTerminatedRef.current = true;
+      const activeId =
+        sessionId || workoutService.getActiveSession()?.id || `ws_${Date.now()}`;
+      for (const [exKey, setList] of Object.entries(exerciseSets)) {
+        for (const s of setList) {
+          const w = parseFloat(s.weight) || 0;
+          const r = parseInt(s.reps, 10) || 0;
+          if (s.completed || w > 0 || r > 0) {
+            await workoutService.saveSet({
+              setId: `${activeId}_${exKey}_set_${s.setNumber}`,
+              logId: `${activeId}_log_${exKey}`,
+              setNumber: s.setNumber,
+              weightKg: w,
+              reps: r,
+              completed: s.completed,
             });
-            setIsTimerStarted(false);
-            setIsSessionPaused(false);
-            setExerciseRestRemaining({});
-            router.replace('/(tabs)/workout');
-          },
-        },
-      ]
-    );
-  };
+          }
+        }
+      }
+      await workoutService.logSession({
+        id: activeId,
+        title: workoutTitle,
+        durationSeconds: elapsedSeconds,
+        totalVolumeKg: workoutSummary.totalVolumeKg,
+        completedSetsCount: workoutSummary.completedSetsCount,
+        finishedAt: new Date().toISOString(),
+      });
+      setIsTimerStarted(false);
+      setIsSessionPaused(false);
+      setExerciseRestRemaining({});
+      router.replace('/(tabs)/workout');
+    };
 
-  const handleCancelWorkout = () => {
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    Alert.alert(
-      'Discard Workout?',
-      'Are you sure you want to stop? Current session progress and timer will be reset.',
-      [
-        { text: 'Keep Going', style: 'cancel' },
-        {
-          text: 'Discard Workout',
-          style: 'destructive',
-          onPress: async () => {
-            isTerminatedRef.current = true;
-            await workoutService.cancelSession(sessionId);
-            setIsTimerStarted(false);
-            setIsSessionPaused(false);
-            setExerciseRestRemaining({});
-            router.back();
-          },
-        },
-      ]
-    );
-  };
+    const handleCancelWorkout = () => {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      setActiveConfirmModal('discard');
+    };
 
-  return {
-    sessionId,
-    workoutTitle,
-    currentExerciseName,
-    exerciseTarget,
-    elapsedSeconds,
-    isSessionPaused,
-    isTimerStarted,
-    exerciseRestDurations,
-    exerciseRestRemaining,
-    activeRestExerciseKey,
-    setExerciseRestDuration,
-    adjustExerciseRest,
-    skipExerciseRest,
-    sets,
-    exerciseSets,
-    getExerciseSets,
-    nextExercises,
-    expandedNext,
-    setExpandedNext,
-    toggleSetComplete,
-    updateSetWeight,
-    updateSetReps,
-    addNewSet,
-    removeSet,
-    toggleSessionPause,
-    handleFinishWorkout,
-    handleCancelWorkout,
-  };
-}
+    const confirmDiscardWorkout = async () => {
+      setActiveConfirmModal(null);
+      isTerminatedRef.current = true;
+      await workoutService.cancelSession(sessionId);
+      setIsTimerStarted(false);
+      setIsSessionPaused(false);
+      setExerciseRestRemaining({});
+      router.back();
+    };
+
+    const closeConfirmModal = () => {
+      setActiveConfirmModal(null);
+    };
+
+    return {
+      sessionId,
+      workoutTitle,
+      currentExerciseName,
+      exerciseTarget,
+      elapsedSeconds,
+      isSessionPaused,
+      isTimerStarted,
+      exerciseRestDurations,
+      exerciseRestRemaining,
+      activeRestExerciseKey,
+      setExerciseRestDuration,
+      adjustExerciseRest,
+      skipExerciseRest,
+      sets,
+      exerciseSets,
+      getExerciseSets,
+      nextExercises,
+      expandedNext,
+      setExpandedNext,
+      toggleSetComplete,
+      updateSetWeight,
+      updateSetReps,
+      addNewSet,
+      removeSet,
+      toggleSessionPause,
+      handleFinishWorkout,
+      handleCancelWorkout,
+      activeConfirmModal,
+      workoutSummary,
+      confirmFinishWorkout,
+      confirmDiscardWorkout,
+      closeConfirmModal,
+    };
+  }

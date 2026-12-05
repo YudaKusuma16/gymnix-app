@@ -1,6 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
-  Alert,
   ScrollView,
   StyleSheet,
   Switch,
@@ -8,6 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -32,9 +32,17 @@ export default function SettingsScreen() {
     setHeightUnit,
     distanceUnit,
     setDistanceUnit,
+    showSignOutConfirm,
+    setShowSignOutConfirm,
     handleSignOut,
+    confirmSignOut,
     goBack,
   } = useSettings();
+
+  const [infoDialog, setInfoDialog] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -303,7 +311,10 @@ export default function SettingsScreen() {
             <TouchableOpacity
               onPress={() => {
                 Haptics.selectionAsync();
-                Alert.alert('Notifications', 'Notification preferences configured.');
+                setInfoDialog({
+                  title: 'Notifications',
+                  message: 'Notification preferences configured.',
+                });
               }}
               activeOpacity={0.7}
               style={styles.settingItemRow}>
@@ -318,7 +329,10 @@ export default function SettingsScreen() {
             <TouchableOpacity
               onPress={() => {
                 Haptics.selectionAsync();
-                Alert.alert('Connected Apps', 'Apple Health, Strava connected.');
+                setInfoDialog({
+                  title: 'Connected Apps',
+                  message: 'Apple Health, Strava connected.',
+                });
               }}
               activeOpacity={0.7}
               style={styles.settingItemRow}>
@@ -333,7 +347,11 @@ export default function SettingsScreen() {
             <TouchableOpacity
               onPress={() => {
                 Haptics.selectionAsync();
-                Alert.alert('Privacy & Data', 'Your telemetry and biometric logs are securely encrypted on device.');
+                setInfoDialog({
+                  title: 'Privacy & Data',
+                  message:
+                    'Your telemetry and biometric logs are securely encrypted on device.',
+                });
               }}
               activeOpacity={0.7}
               style={[styles.settingItemRow, styles.lastRow]}>
@@ -362,6 +380,29 @@ export default function SettingsScreen() {
         </View>
 
       </ScrollView>
+
+      <ConfirmModal
+        visible={showSignOutConfirm}
+        title="Sign Out"
+        message="Are you sure you want to sign out of your Gymnix athlete profile?"
+        confirmLabel="Sign Out"
+        cancelLabel="Cancel"
+        destructive
+        icon="log-out-outline"
+        onConfirm={confirmSignOut}
+        onCancel={() => setShowSignOutConfirm(false)}
+      />
+
+      <ConfirmModal
+        visible={infoDialog !== null}
+        title={infoDialog?.title || ''}
+        message={infoDialog?.message || ''}
+        confirmLabel="OK"
+        cancelLabel={null}
+        icon="information-circle-outline"
+        onConfirm={() => setInfoDialog(null)}
+        onCancel={() => setInfoDialog(null)}
+      />
     </SafeAreaView>
   );
 }

@@ -406,8 +406,16 @@ export const workoutService = {
     if (db) {
       try {
         db.runSync(
-          `INSERT OR REPLACE INTO local_workout_sessions (id, user_id, title, started_at, completed_at, duration_seconds, total_volume_kg, status, sync_status, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', 'pending', ?)`,
+          `INSERT INTO local_workout_sessions (id, user_id, title, started_at, completed_at, duration_seconds, total_volume_kg, status, sync_status, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', 'pending', ?)
+           ON CONFLICT(id) DO UPDATE SET
+             title = excluded.title,
+             completed_at = excluded.completed_at,
+             duration_seconds = excluded.duration_seconds,
+             total_volume_kg = excluded.total_volume_kg,
+             status = 'completed',
+             sync_status = 'pending',
+             updated_at = excluded.updated_at`,
           [
             sessionId,
             userId,
@@ -465,10 +473,25 @@ export const workoutService = {
 
       if (error || !data) return localRows;
 
-      // Merge and deduplicate by ID
+      // Merge and deduplicate by ID without losing local volume metrics
       const map = new Map<string, any>();
       localRows.forEach((r) => map.set(r.id, r));
-      data.forEach((r) => map.set(r.id, r));
+      data.forEach((r) => {
+        const existing = map.get(r.id);
+        const notesVolMatch = typeof r.notes === 'string'
+          ? r.notes.match(/volume\s+(\d+(?:\.\d+)?)\s*kg/i)
+          : null;
+        const parsedNotesVol = notesVolMatch ? Number(notesVolMatch[1]) : undefined;
+        map.set(r.id, {
+          ...existing,
+          ...r,
+          total_volume_kg:
+            (r as Record<string, any>).total_volume_kg ??
+            existing?.total_volume_kg ??
+            parsedNotesVol ??
+            0,
+        });
+      });
 
       return Array.from(map.values()).sort(
         (a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime()

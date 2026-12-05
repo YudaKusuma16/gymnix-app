@@ -1,10 +1,10 @@
 import { useState, useEffect } from 'react';
-import { Alert } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Haptics from '@/utils/haptics';
 import { DistanceUnit, HeightUnit, WeightUnit } from '../types/settings.types';
 import { settingsService } from '../services/settingsService';
 import { profileService } from '@/features/profile/services/profileService';
+import { supabase } from '@/lib/supabase';
 
 export function useSettings() {
   const router = useRouter();
@@ -81,22 +81,19 @@ export function useSettings() {
     settingsService.updateSettings({ distanceUnit: val });
   };
 
+  const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
+
   const handleSignOut = () => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    Alert.alert(
-      'Sign Out',
-      'Are you sure you want to sign out of your Gymnix athlete profile?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Sign Out',
-          style: 'destructive',
-          onPress: () => {
-            router.replace('/(auth)/sign-in');
-          },
-        },
-      ]
-    );
+    setShowSignOutConfirm(true);
+  };
+
+  const confirmSignOut = async () => {
+    setShowSignOutConfirm(false);
+    try {
+      await supabase.auth.signOut();
+    } catch {}
+    router.replace('/(auth)/sign-in');
   };
 
   const goBack = () => {
@@ -120,7 +117,10 @@ export function useSettings() {
     setHeightUnit,
     distanceUnit,
     setDistanceUnit,
+    showSignOutConfirm,
+    setShowSignOutConfirm,
     handleSignOut,
+    confirmSignOut,
     goBack,
   };
 }
