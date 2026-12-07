@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from '@/utils/haptics';
+import { generateUuidV4 } from '@/utils/uuid';
 import { NextExerciseItem, SetRecord } from '../types/workout.types';
 import { workoutService } from '../services/workoutService';
 import { exerciseService } from '@/features/exercises/services/exerciseService';
@@ -474,7 +475,7 @@ export function useActiveWorkout() {
       setActiveConfirmModal(null);
       isTerminatedRef.current = true;
       const activeId =
-        sessionId || workoutService.getActiveSession()?.id || `ws_${Date.now()}`;
+        sessionId || workoutService.getActiveSession()?.id || generateUuidV4();
       for (const [exKey, setList] of Object.entries(exerciseSets)) {
         for (const s of setList) {
           const w = parseFloat(s.weight) || 0;

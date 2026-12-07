@@ -5,6 +5,7 @@
 
 import { getDatabase } from '@/lib/sqlite';
 import { supabase } from '@/lib/supabase';
+import { toDeterministicUuid } from '@/utils/uuid';
 
 export interface SyncQueueItem {
   id: string;
@@ -54,6 +55,15 @@ export const syncQueueService = {
     const db = getDatabase();
     if (!db) return { synced: 0, failed: 0 };
 
+    // Do not attempt cloud sync when in Guest Mode (no active Supabase session)
+    const {
+      data: { session },
+    } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+    const authUserId = session?.user?.id;
+    if (!authUserId) {
+      return { synced: 0, failed: 0 };
+    }
+
     let synced = 0;
     let failed = 0;
 
@@ -71,21 +81,55 @@ export const syncQueueService = {
           const parsedPayload = JSON.parse(item.payload);
           let success = false;
 
+          // Skip guest-only entities so they never leak into an authenticated user's cloud DB
+          if (parsedPayload?.user_id === 'guest_local') {
+            db.runSync(`UPDATE sync_queue SET status = 'synced' WHERE id = ?`, [item.id]);
+            continue;
+          }
+
           switch (item.entity_type) {
             case 'session': {
-              const { error } = await supabase.from('workout_sessions').upsert(parsedPayload);
+              const sessionPayload = {
+                ...parsedPayload,
+                id: toDeterministicUuid(parsedPayload.id || item.entity_id),
+                user_id:
+                  !parsedPayload.user_id || parsedPayload.user_id === 'local_athlete'
+                    ? authUserId
+                    : parsedPayload.user_id,
+                started_at:
+                  parsedPayload.started_at ||
+                  parsedPayload.completed_at ||
+                  new Date().toISOString(),
+              };
+              const { error } = await supabase
+                .from('workout_sessions')
+                .upsert(sessionPayload);
               success = !error;
               if (error) throw error;
               break;
             }
             case 'log': {
-              const { error } = await supabase.from('workout_logs').upsert(parsedPayload);
+              const logPayload = {
+                ...parsedPayload,
+                id: toDeterministicUuid(parsedPayload.id || item.entity_id),
+                session_id: toDeterministicUuid(parsedPayload.session_id),
+              };
+              const { error } = await supabase
+                .from('workout_logs')
+                .upsert(logPayload);
               success = !error;
               if (error) throw error;
               break;
             }
             case 'set': {
-              const { error } = await supabase.from('workout_sets').upsert(parsedPayload);
+              const setPayload = {
+                ...parsedPayload,
+                id: toDeterministicUuid(parsedPayload.id || item.entity_id),
+                workout_log_id: toDeterministicUuid(parsedPayload.workout_log_id),
+              };
+              const { error } = await supabase
+                .from('workout_sets')
+                .upsert(setPayload);
               success = !error;
               if (error) throw error;
               break;
@@ -97,7 +141,16 @@ export const syncQueueService = {
               break;
             }
             case 'settings': {
-              const { error } = await supabase.from('user_settings').upsert(parsedPayload);
+              const settingsPayload = {
+                ...parsedPayload,
+                user_id:
+                  !parsedPayload.user_id || parsedPayload.user_id === 'local_user'
+                    ? authUserId
+                    : parsedPayload.user_id,
+              };
+              const { error } = await supabase
+                .from('user_settings')
+                .upsert(settingsPayload);
               success = !error;
               if (error) throw error;
               break;

@@ -70,10 +70,21 @@ export default function HomeScreen() {
           setDashboard((prev) => ({
             ...prev,
             athleteName: prev.athleteName || firstName,
-            initials: prev.initials && prev.initials !== 'GX' ? prev.initials : initials,
+            initials:
+              prev.initials && prev.initials !== 'GX' && prev.initials !== 'U'
+                ? prev.initials
+                : initials,
             avatarUrl: prev.avatarUrl || avatar,
           }));
         }
+      } else {
+        profileService.clearCachedProfile();
+        setDashboard((prev) => ({
+          ...prev,
+          athleteName: '',
+          avatarUrl: null,
+          initials: 'U',
+        }));
       }
     });
   }, []);
@@ -155,7 +166,7 @@ export default function HomeScreen() {
                 colors={[...GRADIENTS.neutralAvatar]}
                 style={[styles.avatarImage, styles.avatarFallback]}>
                 <Text style={styles.avatarInitials}>
-                  {dashboard.initials || (dashboard.athleteName || 'GX').slice(0, 2).toUpperCase()}
+                  {dashboard.initials || (dashboard.athleteName ? dashboard.athleteName.slice(0, 2).toUpperCase() : 'U')}
                 </Text>
               </LinearGradient>
             )}

@@ -96,6 +96,7 @@ export default function WorkoutScreen() {
 
   const loadWorkoutData = useCallback(async () => {
     try {
+      await workoutService.syncCurrentUserScope();
       const currentActive = workoutService.getActiveSession();
       setActiveSession(currentActive);
 

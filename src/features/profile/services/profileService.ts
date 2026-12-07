@@ -7,6 +7,7 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { supabase } from '@/lib/supabase';
 import { uploadAvatar, getPublicUrl, getSignedUrl } from '@/lib/storage';
+import { exerciseService } from '@/features/exercises/services/exerciseService';
 import { workoutService } from '@/features/workout/services/workoutService';
 import { AthleteProfile } from '../types/profile.types';
 
@@ -38,12 +39,12 @@ async function readLocalAvatarUri(userId: string): Promise<string | null> {
 
 let inMemoryAthleteName = '';
 let inMemoryAvatarUrl: string | null = null;
-let inMemoryInitials = 'GX';
+let inMemoryInitials = 'U';
 let inMemoryFullProfile: AthleteProfile | null = null;
 
 export function computeProfileInitials(name?: string | null): string {
   const cleaned = (name || '').trim();
-  if (!cleaned || cleaned === 'User' || cleaned === 'Athlete') return 'GX';
+  if (!cleaned || cleaned === 'User' || cleaned === 'Athlete') return 'U';
   const parts = cleaned.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {
     return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
@@ -59,6 +60,7 @@ if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const parsed = JSON.parse(raw);
       if (parsed.athleteName) inMemoryAthleteName = parsed.athleteName;
       if (parsed.avatarUrl) inMemoryAvatarUrl = parsed.avatarUrl;
+      if (parsed.initials) inMemoryInitials = parsed.initials;
     }
   } catch {}
 } else {
@@ -70,6 +72,7 @@ if (Platform.OS === 'web' && typeof window !== 'undefined') {
           const parsed = JSON.parse(raw);
           if (parsed.athleteName) inMemoryAthleteName = parsed.athleteName;
           if (parsed.avatarUrl) inMemoryAvatarUrl = parsed.avatarUrl;
+          if (parsed.initials) inMemoryInitials = parsed.initials;
         } catch {}
       }
     })
@@ -152,11 +155,17 @@ export const profileService = {
    * Update the fast local memory + disk cache
    */
   setCachedProfile(name: string, avatarUrl: string | null = null) {
-    const trimmed = name?.trim();
-    if (!trimmed || trimmed === 'Athlete' || trimmed === 'User') return;
-    inMemoryAthleteName = trimmed.split(/\s+/)[0];
-    inMemoryInitials = computeProfileInitials(trimmed);
-    if (avatarUrl) inMemoryAvatarUrl = avatarUrl;
+    const trimmed = (name || '').trim();
+    const isCustomName = Boolean(trimmed && trimmed !== 'Athlete' && trimmed !== 'User');
+    if (!isCustomName && !avatarUrl) return;
+
+    if (isCustomName) {
+      inMemoryAthleteName = trimmed.split(/\s+/)[0];
+      inMemoryInitials = computeProfileInitials(trimmed);
+    }
+    if (avatarUrl !== null && avatarUrl !== undefined) {
+      inMemoryAvatarUrl = avatarUrl;
+    }
 
     const data = JSON.stringify({
       athleteName: inMemoryAthleteName,
@@ -174,15 +183,37 @@ export const profileService = {
   },
 
   /**
+   * Clear cached athlete identity (called on sign-out or when in guest mode)
+   */
+  clearCachedProfile() {
+    inMemoryAthleteName = '';
+    inMemoryAvatarUrl = null;
+    inMemoryInitials = DEFAULT_PROFILE.initials;
+    inMemoryFullProfile = null;
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      try {
+        localStorage.removeItem(PROFILE_CACHE_KEY);
+      } catch {}
+    } else {
+      SecureStore.deleteItemAsync(PROFILE_CACHE_KEY).catch(() => {});
+    }
+  },
+
+  /**
    * Get current athlete profile from Supabase with graceful fallback
    */
   async getProfile(): Promise<AthleteProfile> {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { session } } = await supabase.auth.getSession();
 
-      if (!user) {
+      if (!session?.user) {
+        this.clearCachedProfile();
         return DEFAULT_PROFILE;
       }
+
+      const authRes = await supabase.auth.getUser().catch(() => null);
+      const user = authRes?.data?.user ?? session.user;
 
       const { data, error } = await supabase
         .from('profiles')
@@ -209,28 +240,75 @@ export const profileService = {
       }
 
       const displayName = data.display_name || user.user_metadata?.display_name || user.user_metadata?.full_name || 'User';
-      const firstName = displayName.split(' ')[0];
-      if (firstName && firstName !== 'User' && firstName !== 'Athlete') {
-        this.setCachedProfile(displayName, avatarUrl);
-      }
+      this.setCachedProfile(displayName, avatarUrl);
 
       const initials = computeProfileInitials(displayName);
 
-      // Fetch dynamic PRs from database
+      // Compute age from date_of_birth if stored
+      let resolvedAge: number | null = null;
+      if (data.date_of_birth) {
+        const dobYear = new Date(data.date_of_birth).getFullYear();
+        const currentYear = new Date().getFullYear();
+        if (!Number.isNaN(dobYear) && currentYear > dobYear && currentYear - dobYear < 120) {
+          resolvedAge = currentYear - dobYear;
+        }
+      }
+
+      const memberSince = data.created_at
+        ? String(new Date(data.created_at).getFullYear())
+        : '';
+
+      // Fetch dynamic PRs from database (resolving exercise IDs to real exercise names) + local sets fallback
       const { data: prData } = await supabase
         .from('personal_records')
         .select('*')
         .eq('user_id', user.id);
 
+      const cachedExercises = exerciseService.getCachedSync();
+      const exerciseNameById = new Map<string, string>();
+      for (const ex of cachedExercises) {
+        exerciseNameById.set(ex.id, ex.name.toLowerCase());
+      }
+
       let squatKg = DEFAULT_PROFILE.personalRecords.squatKg;
       let benchKg = DEFAULT_PROFILE.personalRecords.benchKg;
       let deadliftKg = DEFAULT_PROFILE.personalRecords.deadliftKg;
+      let squatDate = DEFAULT_PROFILE.personalRecords.squatDate;
+      let benchDate = DEFAULT_PROFILE.personalRecords.benchDate;
+      let deadliftDate = DEFAULT_PROFILE.personalRecords.deadliftDate;
+
+      const applyPrCandidate = (exLabel: string, weightVal: number, dateIso?: string | null) => {
+        if (!weightVal || weightVal <= 0) return;
+        const lower = exLabel.toLowerCase();
+        const shortDate = dateIso ? new Date(dateIso).toISOString().split('T')[0] : '-';
+        if (lower.includes('squat') && weightVal > squatKg) {
+          squatKg = weightVal;
+          squatDate = shortDate;
+        } else if (lower.includes('bench') && weightVal > benchKg) {
+          benchKg = weightVal;
+          benchDate = shortDate;
+        } else if (lower.includes('deadlift') && weightVal > deadliftKg) {
+          deadliftKg = weightVal;
+          deadliftDate = shortDate;
+        }
+      };
 
       if (prData && prData.length > 0) {
         for (const pr of prData) {
-          if (pr.exercise_id?.toLowerCase().includes('squat')) squatKg = Number(pr.record_value);
-          if (pr.exercise_id?.toLowerCase().includes('bench')) benchKg = Number(pr.record_value);
-          if (pr.exercise_id?.toLowerCase().includes('deadlift')) deadliftKg = Number(pr.record_value);
+          const resolvedExName =
+            exerciseNameById.get(pr.exercise_id) || pr.exercise_id || '';
+          applyPrCandidate(resolvedExName, Number(pr.record_value), pr.achieved_at);
+        }
+      }
+
+      // Also scan user's completed workout sessions & local sets so PRs reflect immediately even offline
+      const recentHistory = await workoutService.getWorkoutHistory(100);
+      for (const sess of recentHistory) {
+        const sets = workoutService.getSessionSets(sess.id);
+        for (const s of sets) {
+          if (!s.completed || s.weightKg <= 0) continue;
+          const exName = String(s.logId || '').split('_log_')[1] || sess.title || '';
+          applyPrCandidate(exName, Number(s.weightKg), sess.started_at);
         }
       }
 
@@ -252,7 +330,8 @@ export const profileService = {
         else bmiStatus = 'High';
 
         const isFemale = String(data.gender || '').toLowerCase() === 'female';
-        const bmr = 10 * weightKg + 6.25 * heightCm - 5 * 25 + (isFemale ? -161 : 5);
+        const ageForBmr = resolvedAge || 25;
+        const bmr = 10 * weightKg + 6.25 * heightCm - 5 * ageForBmr + (isFemale ? -161 : 5);
         const tdee = Math.round(bmr * 1.55);
         const goalLower = String(data.fitness_goal || '').toLowerCase();
 
@@ -274,7 +353,11 @@ export const profileService = {
         fullName: data.display_name || DEFAULT_PROFILE.fullName,
         username: data.username || DEFAULT_PROFILE.username,
         avatarUrl,
+        bio: data.bio || '',
+        gender: data.gender || '',
+        age: resolvedAge,
         initials,
+        memberSince,
         homeGym: {
           ...DEFAULT_PROFILE.homeGym,
           name: data.home_gym_name || DEFAULT_PROFILE.homeGym.name,
@@ -291,8 +374,12 @@ export const profileService = {
         personalRecords: {
           ...DEFAULT_PROFILE.personalRecords,
           squatKg,
+          squatDate,
           benchKg,
+          benchDate,
+          isBenchPr: benchKg > 0,
           deadliftKg,
+          deadliftDate,
           totalVolumeKg,
         },
         trainingProgram: {
@@ -404,18 +491,21 @@ export const profileService = {
     homeGym?: string;
     bio?: string;
     gender?: string;
+    age?: number;
     height?: number;
     weight?: number;
     goal?: string;
     experience?: string;
     frequency?: string;
     avatarPath?: string;
+    avatarUrl?: string | null;
   }): Promise<boolean> {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
+      const { data: { session } } = await supabase.auth.getSession();
+      const user = session?.user;
       if (!user) {
-        console.log('[ProfileService] No logged in user session, changes saved locally.');
-        return true;
+        console.log('[ProfileService] No logged in user session, skipping cloud profile update.');
+        return false;
       }
 
       const updatePayload: Record<string, any> = {
@@ -427,6 +517,10 @@ export const profileService = {
       if (updates.homeGym !== undefined) updatePayload.home_gym_name = updates.homeGym;
       if (updates.bio !== undefined) updatePayload.bio = updates.bio;
       if (updates.gender !== undefined) updatePayload.gender = updates.gender;
+      if (updates.age !== undefined && updates.age > 0 && updates.age < 120) {
+        const birthYear = new Date().getFullYear() - Math.round(updates.age);
+        updatePayload.date_of_birth = `${birthYear}-01-01`;
+      }
       if (updates.height !== undefined) updatePayload.height_cm = updates.height;
       if (updates.weight !== undefined) updatePayload.weight_kg = updates.weight;
       if (updates.goal !== undefined) updatePayload.fitness_goal = updates.goal;
@@ -461,6 +555,8 @@ export const profileService = {
         return false;
       }
 
+      this.setCachedProfile(resolvedDisplayName, updates.avatarUrl ?? inMemoryAvatarUrl);
+
       if (updates.weight !== undefined && updates.weight > 0) {
         await supabase
           .from('body_measurements')
@@ -477,7 +573,10 @@ export const profileService = {
           ...inMemoryFullProfile,
           fullName: updates.fullName ?? inMemoryFullProfile.fullName,
           username: updates.username ?? inMemoryFullProfile.username,
-          avatarUrl: inMemoryAvatarUrl ?? inMemoryFullProfile.avatarUrl,
+          bio: updates.bio ?? inMemoryFullProfile.bio,
+          gender: updates.gender ?? inMemoryFullProfile.gender,
+          age: updates.age ?? inMemoryFullProfile.age,
+          avatarUrl: updates.avatarUrl ?? inMemoryAvatarUrl ?? inMemoryFullProfile.avatarUrl,
           initials: computeProfileInitials(updates.fullName ?? inMemoryFullProfile.fullName),
           homeGym: {
             ...inMemoryFullProfile.homeGym,
@@ -532,17 +631,27 @@ export const profileService = {
       await saveLocalAvatarUri(user.id, resolvedUrl);
       inMemoryAvatarUrl = resolvedUrl;
 
+      // Preserve existing display_name in profiles table rather than overwriting with stale auth metadata
+      const { data: existingProfile } = await supabase
+        .from('profiles')
+        .select('display_name')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      const currentDisplayName =
+        existingProfile?.display_name ||
+        inMemoryAthleteName ||
+        user.user_metadata?.display_name ||
+        user.user_metadata?.full_name ||
+        user.email?.split('@')[0] ||
+        'Athlete';
+
       // Persist avatar_path to profiles table immediately
       const { error: dbError } = await supabase
         .from('profiles')
         .upsert({
           id: user.id,
-          display_name:
-            user.user_metadata?.display_name ||
-            user.user_metadata?.full_name ||
-            inMemoryAthleteName ||
-            user.email?.split('@')[0] ||
-            'Athlete',
+          display_name: currentDisplayName,
           avatar_path: result.path,
           updated_at: new Date().toISOString(),
         });
@@ -552,6 +661,7 @@ export const profileService = {
         return { path: result.path, url: resolvedUrl, error: dbError.message };
       }
 
+      this.setCachedProfile(currentDisplayName, resolvedUrl);
       return { path: result.path, url: resolvedUrl };
     } catch (err: any) {
       console.error('[ProfileService] Failed to upload avatar:', err);

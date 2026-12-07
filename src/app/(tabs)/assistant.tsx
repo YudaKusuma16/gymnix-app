@@ -18,6 +18,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { profileService } from '@/features/profile/services/profileService';
 import { workoutService } from '@/features/workout/services/workoutService';
 import { exerciseService } from '@/features/exercises/services/exerciseService';
+import { supabase } from '@/lib/supabase';
 import type { ExerciseItem } from '@/features/exercises/types/exercise.types';
 
 interface Message {
@@ -110,13 +111,20 @@ function getCasualGreetingOrAckReply(
 
 let cachedExercisesMemory: ExerciseItem[] = [];
 let cachedBaseContextMemory = '';
+let cachedContextUserId = '';
 let lastContextFetchTime = 0;
 
 async function buildDatabaseContext(userQuery: string): Promise<string> {
   const now = Date.now();
+  const activeScopeId = await workoutService.syncCurrentUserScope();
 
   try {
-    if (!cachedBaseContextMemory || now - lastContextFetchTime > 20000) {
+    if (
+      !cachedBaseContextMemory ||
+      cachedContextUserId !== activeScopeId ||
+      now - lastContextFetchTime > 20000
+    ) {
+      cachedContextUserId = activeScopeId;
       const [profile, milestones, history, plans, allExercises] =
         await Promise.all([
           withTimeout(
@@ -397,11 +405,14 @@ export default function AssistantScreen() {
   const tabHeight = 54 + (insets.bottom > 0 ? insets.bottom : 6);
 
   const [messages, setMessages] = useState<Message[]>([DEFAULT_GREETING]);
+  const lastAuthUserIdRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
     let mounted = true;
-    (async () => {
+
+    const refreshGreetingForActiveUser = async (resetConversation: boolean) => {
       try {
+        cachedBaseContextMemory = '';
         buildDatabaseContext('').catch(() => {});
 
         const profile = await profileService.getProfile();
@@ -425,16 +436,52 @@ export default function AssistantScreen() {
 
         initialGreetingRef.current = personalizedGreeting;
 
-        setMessages((prev) => {
-          if (prev.length !== 1 || prev[0].id !== '1') return prev;
-          return [personalizedGreeting];
-        });
+        if (resetConversation) {
+          abortControllerRef.current?.abort();
+          setIsTyping(false);
+          setInputText('');
+          setMessages([personalizedGreeting]);
+        } else {
+          setMessages((prev) => {
+            if (prev.length !== 1 || prev[0].id !== '1') return prev;
+            return [personalizedGreeting];
+          });
+        }
       } catch {
-        // keep default greeting
+        if (resetConversation && mounted) {
+          setMessages([DEFAULT_GREETING]);
+        }
       }
-    })();
+    };
+
+    supabase.auth
+      .getSession()
+      .then(({ data: { session } }) => {
+        lastAuthUserIdRef.current = session?.user?.id ?? null;
+        refreshGreetingForActiveUser(false);
+      })
+      .catch(() => {
+        refreshGreetingForActiveUser(false);
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      const nextUserId = session?.user?.id ?? null;
+      if (
+        lastAuthUserIdRef.current !== undefined &&
+        lastAuthUserIdRef.current !== nextUserId
+      ) {
+        lastAuthUserIdRef.current = nextUserId;
+        refreshGreetingForActiveUser(true);
+      } else {
+        lastAuthUserIdRef.current = nextUserId;
+      }
+    });
+
     return () => {
       mounted = false;
+      subscription.unsubscribe();
       abortControllerRef.current?.abort();
     };
   }, []);

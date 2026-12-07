@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Linking,
   Platform,
@@ -14,6 +14,7 @@ import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from '@/utils/haptics';
 import { GymFacility } from '@/features/gyms/types/gym.types';
+import { profileService } from '@/features/profile/services/profileService';
 
 const defaultGymImage = require('@/assets/images/gym-images.png');
 
@@ -96,9 +97,28 @@ export default function GymDetailScreen() {
 
   const facilitiesList = parsedFacilities.length > 0 ? parsedFacilities : defaultFacilities;
 
-  const toggleSave = () => {
+  useEffect(() => {
+    let active = true;
+    profileService
+      .getProfile()
+      .then((p) => {
+        if (active && p.homeGym?.name && p.homeGym.name === gymName) {
+          setIsSaved(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [gymName]);
+
+  const toggleSave = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    setIsSaved(!isSaved);
+    const nextSaved = !isSaved;
+    setIsSaved(nextSaved);
+    await profileService.updateProfile({
+      homeGym: nextSaved ? gymName : '',
+    });
   };
 
   const handleGetDirections = () => {

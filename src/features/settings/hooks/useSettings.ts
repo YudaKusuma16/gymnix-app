@@ -4,6 +4,7 @@ import * as Haptics from '@/utils/haptics';
 import { DistanceUnit, HeightUnit, WeightUnit } from '../types/settings.types';
 import { settingsService } from '../services/settingsService';
 import { profileService } from '@/features/profile/services/profileService';
+import { workoutService } from '@/features/workout/services/workoutService';
 import { supabase } from '@/lib/supabase';
 
 export function useSettings() {
@@ -90,6 +91,8 @@ export function useSettings() {
 
   const confirmSignOut = async () => {
     setShowSignOutConfirm(false);
+    profileService.clearCachedProfile();
+    workoutService.setUserScope(null);
     try {
       await supabase.auth.signOut();
     } catch {}

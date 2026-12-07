@@ -40,17 +40,23 @@ export const homeService = {
   async getDashboardData(): Promise<HomeDashboardData> {
     // 1. Athlete Identity
     const profile = await profileService.getProfile();
-    const athleteName =
-      profile.fullName && profile.fullName !== 'User' && profile.fullName !== 'Athlete'
+    const isAuthenticated = Boolean(profile.id);
+    const athleteName = isAuthenticated
+      ? profile.fullName && profile.fullName !== 'User' && profile.fullName !== 'Athlete'
         ? profile.fullName.split(' ')[0]
-        : profileService.getCachedAthleteName() || '';
-    const avatarUrl = profile.avatarUrl ?? profileService.getCachedAvatarUrl();
-    const initials =
-      profile.initials && profile.initials !== 'U'
+        : profileService.getCachedAthleteName() || ''
+      : '';
+    const avatarUrl = isAuthenticated
+      ? profile.avatarUrl ?? profileService.getCachedAvatarUrl()
+      : null;
+    const initials = isAuthenticated
+      ? profile.initials && profile.initials !== 'U'
         ? profile.initials
-        : profileService.getCachedInitials();
+        : profileService.getCachedInitials()
+      : profile.initials || 'U';
 
-    // 2. Active Session check (Resume Banner)
+    // 2. Active Session check (Resume Banner, scoped to current user/guest)
+    await workoutService.syncCurrentUserScope();
     const activeSession = workoutService.getActiveSession();
 
     // 3. Today's workout synced from user's Training Splits in Workout tab

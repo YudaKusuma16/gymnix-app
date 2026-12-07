@@ -3,6 +3,8 @@
  * Reference: arsitektur_full_fitness_tracking_expo_supabase.md (Section 6.2)
  */
 
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
 import { supabase } from '@/lib/supabase';
 import { syncQueueService } from '@/features/workout/services/syncQueueService';
 import { DistanceUnit, HeightUnit, WeightUnit } from '../types/settings.types';
@@ -25,11 +27,53 @@ const DEFAULT_SETTINGS: UserSettingsData = {
   distanceUnit: 'KM',
 };
 
+function getSettingsCacheKey(scopeId: string): string {
+  const safe = (scopeId || 'guest_local').replace(/[^A-Za-z0-9._-]/g, '_');
+  return `gymnix_user_settings_v1_${safe}`;
+}
+
+async function readCachedSettings(scopeId: string): Promise<UserSettingsData | null> {
+  const key = getSettingsCacheKey(scopeId);
+  try {
+    const raw =
+      Platform.OS === 'web' && typeof window !== 'undefined'
+        ? localStorage.getItem(key)
+        : await SecureStore.getItemAsync(key);
+    if (raw) {
+      return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    }
+  } catch {}
+  return null;
+}
+
+async function writeCachedSettings(
+  scopeId: string,
+  settings: UserSettingsData
+): Promise<void> {
+  const key = getSettingsCacheKey(scopeId);
+  try {
+    const raw = JSON.stringify(settings);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      localStorage.setItem(key, raw);
+    } else {
+      await SecureStore.setItemAsync(key, raw);
+    }
+  } catch {}
+}
+
 export const settingsService = {
   async getSettings(): Promise<UserSettingsData> {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return DEFAULT_SETTINGS;
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const user = session?.user;
+
+      if (!user) {
+        return (await readCachedSettings('guest_local')) || DEFAULT_SETTINGS;
+      }
+
+      const localCached = await readCachedSettings(user.id);
 
       const { data, error } = await supabase
         .from('user_settings')
@@ -37,16 +81,20 @@ export const settingsService = {
         .eq('user_id', user.id)
         .maybeSingle();
 
-      if (error || !data) return DEFAULT_SETTINGS;
+      if (error || !data) {
+        return localCached || DEFAULT_SETTINGS;
+      }
 
-      return {
-        autoStartTimer: data.notifications_enabled ?? true,
-        hapticCues: data.haptic_feedback_enabled ?? true,
-        shareToFeed: true,
+      const resolved: UserSettingsData = {
+        autoStartTimer: data.notifications_enabled ?? localCached?.autoStartTimer ?? true,
+        hapticCues: data.haptic_feedback_enabled ?? localCached?.hapticCues ?? true,
+        shareToFeed: localCached?.shareToFeed ?? true,
         weightUnit: (data.preferred_units === 'imperial' ? 'LBS' : 'KG') as WeightUnit,
         heightUnit: (data.preferred_units === 'imperial' ? 'FT' : 'CM') as HeightUnit,
         distanceUnit: (data.preferred_units === 'imperial' ? 'MI' : 'KM') as DistanceUnit,
       };
+      await writeCachedSettings(user.id, resolved);
+      return resolved;
     } catch {
       return DEFAULT_SETTINGS;
     }
@@ -54,21 +102,42 @@ export const settingsService = {
 
   async updateSettings(settings: Partial<UserSettingsData>): Promise<boolean> {
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      const userId = user?.id || 'local_user';
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const user = session?.user;
+      const scopeId = user?.id || 'guest_local';
+
+      // Merge partial update with existing settings so updating one toggle never resets other preferences
+      const current = (await readCachedSettings(scopeId)) || (await this.getSettings());
+      const merged: UserSettingsData = {
+        ...current,
+        ...settings,
+      };
+      await writeCachedSettings(scopeId, merged);
+
+      if (!user) {
+        return true;
+      }
+
+      const isImperial =
+        merged.weightUnit === 'LBS' ||
+        merged.heightUnit === 'FT' ||
+        merged.distanceUnit === 'MI';
 
       const payload = {
-        user_id: userId,
-        preferred_units: (settings.weightUnit === 'LBS' ? 'imperial' : 'metric') as 'metric' | 'imperial',
-        notifications_enabled: settings.autoStartTimer ?? true,
-        haptic_feedback_enabled: settings.hapticCues ?? true,
+        user_id: user.id,
+        preferred_units: (isImperial ? 'imperial' : 'metric') as 'metric' | 'imperial',
+        notifications_enabled: merged.autoStartTimer,
+        haptic_feedback_enabled: merged.hapticCues,
         updated_at: new Date().toISOString(),
       };
 
-      if (user) {
-        await supabase.from('user_settings').upsert(payload);
-      } else {
-        syncQueueService.enqueue('settings', userId, 'UPDATE', payload);
+      const { error } = await supabase
+        .from('user_settings')
+        .upsert(payload, { onConflict: 'user_id' });
+      if (error) {
+        syncQueueService.enqueue('settings', user.id, 'UPDATE', payload);
       }
 
       return true;

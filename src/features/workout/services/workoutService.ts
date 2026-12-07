@@ -5,8 +5,10 @@
 
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { exerciseService } from '@/features/exercises/services/exerciseService';
 import { getDatabase } from '@/lib/sqlite';
 import { supabase } from '@/lib/supabase';
+import { generateUuidV4, isValidUuid, toDeterministicUuid } from '@/utils/uuid';
 import { syncQueueService } from './syncQueueService';
 import { WorkoutSessionSummary } from '../types/workout.types';
 
@@ -27,14 +29,226 @@ export type CustomSplitItem = WorkoutRoutineItem;
 
 let pendingRoutineExercises: WorkoutRoutineExercise[] | null = null;
 
-const CUSTOM_SPLITS_CACHE_KEY = 'gymnix_custom_splits_v1';
+export const GUEST_USER_ID = 'guest_local';
+const LEGACY_LOCAL_USER_ID = 'local_athlete';
+const LEGACY_CUSTOM_SPLITS_KEY = 'gymnix_custom_splits_v1';
+let currentUserId: string = GUEST_USER_ID;
+const enqueuedCloudLogs = new Set<string>();
 
-async function readLocalCustomSplits(): Promise<CustomSplitItem[]> {
+function resolveExerciseIdForCloud(exerciseName: string): string {
+  const cached = exerciseService.getCachedSync();
+  const normalized = (exerciseName || '').trim().toLowerCase();
+  if (normalized && normalized !== 'primary' && normalized !== 'exercise') {
+    const exact = cached.find((e) => e.name.toLowerCase() === normalized);
+    if (exact?.id) return exact.id;
+    const partial = cached.find(
+      (e) =>
+        e.name.toLowerCase().includes(normalized) ||
+        normalized.includes(e.name.toLowerCase())
+    );
+    if (partial?.id) return partial.id;
+  }
+  return cached[0]?.id || '0001';
+}
+
+async function maybeSyncPersonalRecord(
+  userId: string,
+  exerciseName: string,
+  weightKg: number,
+  achievedAt?: string
+): Promise<void> {
+  if (!userId || userId === GUEST_USER_ID || weightKg <= 0) return;
+  const normalized = (exerciseName || '').trim().toLowerCase();
+  if (!normalized || normalized === 'primary' || normalized === 'exercise') return;
+
+  try {
+    let cached = exerciseService.getCachedSync();
+    if (cached.length === 0) {
+      cached = await exerciseService.getAll().catch(() => []);
+    }
+    const matched =
+      cached.find((e) => e.name.toLowerCase() === normalized) ||
+      cached.find(
+        (e) =>
+          e.name.toLowerCase().includes(normalized) ||
+          normalized.includes(e.name.toLowerCase())
+      );
+    if (!matched?.id) return;
+
+    const { data: existing } = await supabase
+      .from('personal_records')
+      .select('id, record_value')
+      .eq('user_id', userId)
+      .eq('exercise_id', matched.id)
+      .eq('record_type', 'max_weight')
+      .maybeSingle();
+
+    const ts = achievedAt || new Date().toISOString();
+    if (existing) {
+      if (weightKg > Number(existing.record_value)) {
+        await supabase
+          .from('personal_records')
+          .update({
+            record_value: weightKg,
+            unit: 'kg',
+            achieved_at: ts,
+          })
+          .eq('id', existing.id);
+      }
+    } else {
+      await supabase.from('personal_records').insert({
+        id: toDeterministicUuid(`pr_${userId}_${matched.id}_max_weight`),
+        user_id: userId,
+        exercise_id: matched.id,
+        record_type: 'max_weight',
+        record_value: weightKg,
+        unit: 'kg',
+        achieved_at: ts,
+      });
+    }
+  } catch {
+    // non-fatal offline fallback
+  }
+}
+
+function getCustomSplitsCacheKey(userId: string): string {
+  const safeId = (userId || GUEST_USER_ID).replace(/[^A-Za-z0-9._-]/g, '_');
+  return `gymnix_custom_splits_v2_${safeId}`;
+}
+
+async function migrateLegacyRoutinesToUser(userId: string): Promise<void> {
+  if (!userId || userId === GUEST_USER_ID) return;
+  try {
+    const legacyRaw =
+      Platform.OS === 'web' && typeof window !== 'undefined'
+        ? localStorage.getItem(LEGACY_CUSTOM_SPLITS_KEY)
+        : await SecureStore.getItemAsync(LEGACY_CUSTOM_SPLITS_KEY);
+    if (!legacyRaw) return;
+
+    const legacyParsed = JSON.parse(legacyRaw);
+    if (Array.isArray(legacyParsed) && legacyParsed.length > 0) {
+      const current = await readLocalCustomSplits(userId);
+      const mergedMap = new Map<string, CustomSplitItem>();
+      for (const item of current) mergedMap.set(item.id, item);
+      for (const item of legacyParsed) {
+        if (item?.id && !mergedMap.has(item.id)) {
+          mergedMap.set(item.id, item);
+        }
+      }
+      await writeLocalCustomSplits(userId, Array.from(mergedMap.values()));
+    }
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      localStorage.removeItem(LEGACY_CUSTOM_SPLITS_KEY);
+    } else {
+      await SecureStore.deleteItemAsync(LEGACY_CUSTOM_SPLITS_KEY);
+    }
+  } catch {}
+}
+
+function claimLegacyLocalSessionsForUser(userId: string): void {
+  if (!userId || userId === GUEST_USER_ID) return;
+  const db = getDatabase();
+  if (!db) return;
+  try {
+    db.runSync(
+      `UPDATE local_workout_sessions SET user_id = ?, sync_status = CASE WHEN sync_status = 'synced' THEN 'synced' ELSE 'pending' END WHERE user_id = ?`,
+      [userId, LEGACY_LOCAL_USER_ID]
+    );
+  } catch {}
+}
+
+async function backfillUnsyncedSessionsToSupabase(userId: string): Promise<void> {
+  if (!userId || userId === GUEST_USER_ID) return;
+  const db = getDatabase();
+  if (!db) return;
+
+  try {
+    const unsyncedRows = db.getAllSync<LocalWorkoutSessionRow>(
+      `SELECT * FROM local_workout_sessions WHERE user_id = ? AND status = 'completed' AND sync_status != 'synced' ORDER BY started_at ASC LIMIT 50`,
+      [userId]
+    );
+    if (!unsyncedRows || unsyncedRows.length === 0) return;
+
+    const sessionsPayload = unsyncedRows.map((row) => ({
+      id: toDeterministicUuid(row.id),
+      user_id: userId,
+      title: row.title || 'Workout Session',
+      started_at: row.started_at || row.completed_at || row.updated_at,
+      completed_at: row.completed_at || row.updated_at || row.started_at,
+      duration_seconds: Number(row.duration_seconds) || 0,
+      status: 'completed' as const,
+      notes: `Completed workout with volume ${Number(row.total_volume_kg) || 0} kg`,
+    }));
+
+    const { error: sessErr } = await supabase
+      .from('workout_sessions')
+      .upsert(sessionsPayload);
+    if (sessErr) {
+      console.warn('[WorkoutService] Session backfill warning:', sessErr.message);
+      return;
+    }
+
+    // Backfill associated workout_logs & workout_sets for each synced session
+    for (const row of unsyncedRows) {
+      try {
+        const localSets = db.getAllSync<any>(
+          `SELECT * FROM local_workout_sets WHERE id LIKE ? OR workout_log_id LIKE ? ORDER BY set_number ASC`,
+          [`${row.id}%`, `${row.id}%`]
+        );
+
+        if (localSets.length > 0) {
+          const logMap = new Map<string, { id: string; session_id: string; exercise_id: string; order_index: number; notes: string }>();
+          let orderIdx = 0;
+          for (const s of localSets) {
+            const rawLogId = String(s.workout_log_id || `${row.id}_log_primary`);
+            if (!logMap.has(rawLogId)) {
+              const parts = rawLogId.split('_log_');
+              const exName = parts[1] || 'primary';
+              logMap.set(rawLogId, {
+                id: toDeterministicUuid(rawLogId),
+                session_id: toDeterministicUuid(row.id),
+                exercise_id: resolveExerciseIdForCloud(exName),
+                order_index: orderIdx++,
+                notes: exName,
+              });
+            }
+          }
+
+          const logsPayload = Array.from(logMap.values());
+          const { error: logErr } = await supabase.from('workout_logs').upsert(logsPayload);
+          if (!logErr) {
+            const setsPayload = localSets.map((s: any) => ({
+              id: toDeterministicUuid(String(s.id)),
+              workout_log_id: toDeterministicUuid(String(s.workout_log_id || `${row.id}_log_primary`)),
+              set_number: Number(s.set_number) || 1,
+              weight_kg: Number(s.weight_kg) || 0,
+              reps: Number(s.reps) || 0,
+              completed: Boolean(s.completed),
+              updated_at: s.updated_at || new Date().toISOString(),
+            }));
+            await supabase.from('workout_sets').upsert(setsPayload);
+          }
+        }
+
+        db.runSync(
+          `UPDATE local_workout_sessions SET sync_status = 'synced' WHERE id = ?`,
+          [row.id]
+        );
+      } catch {}
+    }
+  } catch (err) {
+    console.warn('[WorkoutService] Backfill skipped (offline):', err);
+  }
+}
+
+async function readLocalCustomSplits(userId: string): Promise<CustomSplitItem[]> {
+  const key = getCustomSplitsCacheKey(userId);
   try {
     const raw =
       Platform.OS === 'web' && typeof window !== 'undefined'
-        ? localStorage.getItem(CUSTOM_SPLITS_CACHE_KEY)
-        : await SecureStore.getItemAsync(CUSTOM_SPLITS_CACHE_KEY);
+        ? localStorage.getItem(key)
+        : await SecureStore.getItemAsync(key);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed;
@@ -43,13 +257,17 @@ async function readLocalCustomSplits(): Promise<CustomSplitItem[]> {
   return [];
 }
 
-async function writeLocalCustomSplits(splits: CustomSplitItem[]): Promise<void> {
+async function writeLocalCustomSplits(
+  userId: string,
+  splits: CustomSplitItem[]
+): Promise<void> {
+  const key = getCustomSplitsCacheKey(userId);
   try {
     const raw = JSON.stringify(splits);
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      localStorage.setItem(CUSTOM_SPLITS_CACHE_KEY, raw);
+      localStorage.setItem(key, raw);
     } else {
-      await SecureStore.setItemAsync(CUSTOM_SPLITS_CACHE_KEY, raw);
+      await SecureStore.setItemAsync(key, raw);
     }
   } catch {}
 }
@@ -80,7 +298,76 @@ function notifyActiveSessionChanged(session: LocalWorkoutSessionRow | null) {
   activeSessionListeners.forEach((listener) => listener(session));
 }
 
+function readActiveSessionForUser(userId: string): LocalWorkoutSessionRow | null {
+  const db = getDatabase();
+  if (db) {
+    try {
+      const row = db.getFirstSync<LocalWorkoutSessionRow>(
+        `SELECT * FROM local_workout_sessions WHERE status = 'in_progress' AND user_id = ? ORDER BY started_at DESC LIMIT 1`,
+        [userId]
+      );
+      if (row) return row;
+    } catch {
+      // fallback to in-memory
+    }
+  }
+  return activeSessionInMemory?.status === 'in_progress' &&
+    activeSessionInMemory.user_id === userId
+    ? activeSessionInMemory
+    : null;
+}
+
+function applyUserScope(userId: string | null): string {
+  const nextUserId = userId || GUEST_USER_ID;
+  const changed = currentUserId !== nextUserId;
+  currentUserId = nextUserId;
+
+  if (nextUserId !== GUEST_USER_ID) {
+    claimLegacyLocalSessionsForUser(nextUserId);
+  }
+
+  if (changed || (activeSessionInMemory && activeSessionInMemory.user_id !== nextUserId)) {
+    if (activeSessionInMemory?.user_id !== nextUserId) {
+      activeSessionInMemory = null;
+    }
+    activeSessionPaused = false;
+    activeSessionAccumulatedSec = 0;
+    activeSessionLastResumedMs = 0;
+    activeSessionExercises = [];
+  }
+
+  if (changed) {
+    notifyActiveSessionChanged(readActiveSessionForUser(nextUserId));
+  }
+  return nextUserId;
+}
+
+async function resolveActiveUserId(): Promise<string> {
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    return applyUserScope(session?.user?.id ?? null);
+  } catch {
+    return currentUserId || GUEST_USER_ID;
+  }
+}
+
 export const workoutService = {
+  getCurrentUserId(): string {
+    return currentUserId;
+  },
+
+  setUserScope(userId: string | null): string {
+    const next = applyUserScope(userId);
+    notifyActiveSessionChanged(readActiveSessionForUser(next));
+    return next;
+  },
+
+  async syncCurrentUserScope(): Promise<string> {
+    return resolveActiveUserId();
+  },
+
   subscribeActiveSession(listener: ActiveSessionListener): () => void {
     activeSessionListeners.add(listener);
     return () => {
@@ -163,22 +450,15 @@ export const workoutService = {
     title: string = 'Full Body Workout',
     exercises?: string[]
   ): Promise<string> {
-    const sessionId = `ws_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const sessionId = generateUuidV4();
     const now = new Date().toISOString();
-    let userId = 'local_athlete';
+    const userId = await resolveActiveUserId();
 
     activeSessionPaused = false;
     activeSessionAccumulatedSec = 0;
     activeSessionLastResumedMs = Date.now();
     if (Array.isArray(exercises) && exercises.length > 0) {
       activeSessionExercises = exercises;
-    }
-
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) userId = user.id;
-    } catch {
-      // offline fallback
     }
 
     const newSessionRow: LocalWorkoutSessionRow = {
@@ -198,8 +478,11 @@ export const workoutService = {
     const db = getDatabase();
     if (db) {
       try {
-        // Cancel any previous stale in_progress session
-        db.runSync(`UPDATE local_workout_sessions SET status = 'cancelled' WHERE status = 'in_progress'`);
+        // Cancel any previous stale in_progress session belonging to this user scope only
+        db.runSync(
+          `UPDATE local_workout_sessions SET status = 'cancelled' WHERE status = 'in_progress' AND user_id = ?`,
+          [userId]
+        );
 
         db.runSync(
           `INSERT INTO local_workout_sessions (id, user_id, title, started_at, status, sync_status, updated_at)
@@ -207,14 +490,17 @@ export const workoutService = {
           [sessionId, userId, title, now, now]
         );
 
-        // Enqueue to outbox
-        syncQueueService.enqueue('session', sessionId, 'INSERT', {
-          id: sessionId,
-          user_id: userId,
-          title,
-          started_at: now,
-          status: 'in_progress',
-        });
+        // Enqueue to outbox only for authenticated cloud users
+        if (userId !== GUEST_USER_ID) {
+          syncQueueService.enqueue('session', sessionId, 'INSERT', {
+            id: toDeterministicUuid(sessionId),
+            user_id: userId,
+            title,
+            started_at: now,
+            status: 'in_progress',
+          });
+          syncQueueService.processQueue().catch(() => {});
+        }
       } catch (err) {
         console.error('[WorkoutService] Error starting local session:', err);
       }
@@ -228,6 +514,7 @@ export const workoutService = {
    * Cancel and discard an active workout session
    */
   async cancelSession(sessionId?: string): Promise<boolean> {
+    const userId = await resolveActiveUserId();
     activeSessionInMemory = null;
     activeSessionPaused = false;
     activeSessionAccumulatedSec = 0;
@@ -237,8 +524,8 @@ export const workoutService = {
     if (db) {
       try {
         db.runSync(
-          `UPDATE local_workout_sessions SET status = 'cancelled' WHERE status = 'in_progress' OR id = ?`,
-          [sessionId || '']
+          `UPDATE local_workout_sessions SET status = 'cancelled' WHERE (status = 'in_progress' AND user_id = ?) OR id = ?`,
+          [userId, sessionId || '']
         );
         if (sessionId) {
           db.runSync(
@@ -278,13 +565,15 @@ export const workoutService = {
         const derivedExerciseName =
           logParts.length > 1 && logParts[1] ? logParts[1] : 'exercise';
 
+        const ownerUserId = activeSessionInMemory?.user_id || currentUserId || GUEST_USER_ID;
+
         // Ensure parent session & workout log rows exist to satisfy SQLite FOREIGN KEY constraints
         db.runSync(
           `INSERT OR IGNORE INTO local_workout_sessions (id, user_id, title, started_at, status, sync_status, updated_at)
            VALUES (?, ?, ?, ?, 'in_progress', 'pending', ?)`,
           [
             derivedSessionId,
-            activeSessionInMemory?.user_id || 'local_athlete',
+            ownerUserId,
             activeSessionInMemory?.title || 'Workout Session',
             activeSessionInMemory?.started_at || now,
             now,
@@ -317,16 +606,40 @@ export const workoutService = {
           ]
         );
 
-        // Enqueue to outbox for Supabase synchronization
-        syncQueueService.enqueue('set', params.setId, 'INSERT', {
-          id: params.setId,
-          workout_log_id: params.logId,
-          set_number: params.setNumber,
-          weight_kg: params.weightKg,
-          reps: params.reps,
-          completed: params.completed,
-          updated_at: now,
-        });
+        // Enqueue parent workout_log + workout_set to outbox for Supabase synchronization when authenticated
+        if (ownerUserId !== GUEST_USER_ID) {
+          const cloudLogId = toDeterministicUuid(params.logId);
+          const cloudSessionId = toDeterministicUuid(derivedSessionId);
+          if (!enqueuedCloudLogs.has(cloudLogId)) {
+            enqueuedCloudLogs.add(cloudLogId);
+            syncQueueService.enqueue('log', params.logId, 'INSERT', {
+              id: cloudLogId,
+              session_id: cloudSessionId,
+              exercise_id: resolveExerciseIdForCloud(derivedExerciseName),
+              order_index: 0,
+              notes: derivedExerciseName,
+            });
+          }
+
+          syncQueueService.enqueue('set', params.setId, 'INSERT', {
+            id: toDeterministicUuid(params.setId),
+            workout_log_id: cloudLogId,
+            set_number: params.setNumber,
+            weight_kg: params.weightKg,
+            reps: params.reps,
+            completed: params.completed,
+            updated_at: now,
+          });
+
+          if (params.completed && params.weightKg > 0) {
+            maybeSyncPersonalRecord(
+              ownerUserId,
+              derivedExerciseName,
+              params.weightKg,
+              now
+            ).catch(() => {});
+          }
+        }
 
         return true;
       } catch (err) {
@@ -373,23 +686,34 @@ export const workoutService = {
    * Log completed workout session (Local SQLite -> Sync Queue -> Supabase)
    */
   async logSession(summary: WorkoutSessionSummary): Promise<boolean> {
-    const sessionId = summary.id || `ws_${Date.now()}`;
+    const sessionId = summary.id || generateUuidV4();
     const now = summary.finishedAt || new Date().toISOString();
-    let userId = 'local_athlete';
+    const userId = await resolveActiveUserId();
+    const db = getDatabase();
 
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) userId = user.id;
-    } catch {
-      // offline fallback
+    let startedAt = new Date(
+      Date.now() - (summary.durationSeconds || 0) * 1000
+    ).toISOString();
+    if (db) {
+      try {
+        const existingRow = db.getFirstSync<{ started_at: string }>(
+          `SELECT started_at FROM local_workout_sessions WHERE id = ?`,
+          [sessionId]
+        );
+        if (existingRow?.started_at) {
+          startedAt = existingRow.started_at;
+        }
+      } catch {}
     }
 
+    const cloudSessionId = toDeterministicUuid(sessionId);
     const payload = {
-      id: sessionId,
+      id: cloudSessionId,
       user_id: userId,
       title: summary.title || 'Full Body Workout',
+      started_at: startedAt,
       duration_seconds: summary.durationSeconds,
-      status: 'completed',
+      status: 'completed' as const,
       completed_at: now,
       notes: `Completed ${summary.completedSetsCount} sets with volume ${summary.totalVolumeKg ?? 0} kg`,
     };
@@ -402,13 +726,13 @@ export const workoutService = {
     notifyActiveSessionChanged(null);
 
     // 1. Write to local SQLite
-    const db = getDatabase();
     if (db) {
       try {
         db.runSync(
           `INSERT INTO local_workout_sessions (id, user_id, title, started_at, completed_at, duration_seconds, total_volume_kg, status, sync_status, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, 'completed', 'pending', ?)
            ON CONFLICT(id) DO UPDATE SET
+             user_id = excluded.user_id,
              title = excluded.title,
              completed_at = excluded.completed_at,
              duration_seconds = excluded.duration_seconds,
@@ -420,7 +744,7 @@ export const workoutService = {
             sessionId,
             userId,
             payload.title,
-            new Date(Date.now() - summary.durationSeconds * 1000).toISOString(),
+            startedAt,
             now,
             summary.durationSeconds,
             summary.totalVolumeKg || 0,
@@ -432,59 +756,89 @@ export const workoutService = {
       }
     }
 
-    // 2. Enqueue to Outbox
-    syncQueueService.enqueue('session', sessionId, 'INSERT', payload);
+    // 2. Sync to Supabase when authenticated (direct upsert + outbox queue fallback)
+    if (userId !== GUEST_USER_ID) {
+      try {
+        const { error } = await supabase
+          .from('workout_sessions')
+          .upsert(payload);
+        if (!error && db) {
+          db.runSync(
+            `UPDATE local_workout_sessions SET sync_status = 'synced' WHERE id = ?`,
+            [sessionId]
+          );
+        } else if (error) {
+          syncQueueService.enqueue('session', sessionId, 'INSERT', payload);
+        }
+      } catch {
+        syncQueueService.enqueue('session', sessionId, 'INSERT', payload);
+      }
 
-    // 3. Trigger immediate sync (opportunistic)
-    syncQueueService.processQueue().catch((e) => {
-      console.log('[WorkoutService] Queued for later sync:', e);
-    });
+      syncQueueService.processQueue().catch((e) => {
+        console.log('[WorkoutService] Queued for later sync:', e);
+      });
+    }
 
     return true;
   },
 
   /**
-   * Fetch recent workout history for user (Merged from SQLite & Supabase)
+   * Fetch recent workout history for current user scope (Merged from SQLite & Supabase)
    */
   async getWorkoutHistory(limit: number = 20) {
+    const userId = await resolveActiveUserId();
+
+    if (userId !== GUEST_USER_ID) {
+      claimLegacyLocalSessionsForUser(userId);
+      await backfillUnsyncedSessionsToSupabase(userId);
+      syncQueueService.processQueue().catch(() => {});
+    }
+
     let localRows: any[] = [];
     const db = getDatabase();
     if (db) {
       try {
         localRows = db.getAllSync(
-          `SELECT * FROM local_workout_sessions WHERE status = 'completed' ORDER BY started_at DESC LIMIT ?`,
-          [limit]
+          `SELECT * FROM local_workout_sessions WHERE status = 'completed' AND user_id = ? ORDER BY started_at DESC LIMIT ?`,
+          [userId, limit]
         );
       } catch (err) {
         console.warn('[WorkoutService] Could not read local sessions:', err);
       }
     }
 
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return localRows;
+    if (userId === GUEST_USER_ID) {
+      return localRows;
+    }
 
+    try {
       const { data, error } = await supabase
         .from('workout_sessions')
         .select('*')
-        .eq('user_id', user.id)
+        .eq('user_id', userId)
+        .eq('status', 'completed')
         .order('started_at', { ascending: false })
         .limit(limit);
 
       if (error || !data) return localRows;
 
-      // Merge and deduplicate by ID without losing local volume metrics
+      // Merge and deduplicate by canonical deterministic UUID without losing local volume metrics or local set lookup IDs
       const map = new Map<string, any>();
-      localRows.forEach((r) => map.set(r.id, r));
+      localRows.forEach((r) => map.set(toDeterministicUuid(r.id), r));
       data.forEach((r) => {
-        const existing = map.get(r.id);
-        const notesVolMatch = typeof r.notes === 'string'
-          ? r.notes.match(/volume\s+(\d+(?:\.\d+)?)\s*kg/i)
-          : null;
-        const parsedNotesVol = notesVolMatch ? Number(notesVolMatch[1]) : undefined;
-        map.set(r.id, {
+        const canonicalId = toDeterministicUuid(r.id);
+        const existing = map.get(canonicalId);
+        const notesVolMatch =
+          typeof r.notes === 'string'
+            ? r.notes.match(/volume\s+(\d+(?:\.\d+)?)\s*kg/i)
+            : null;
+        const parsedNotesVol = notesVolMatch
+          ? Number(notesVolMatch[1])
+          : undefined;
+        map.set(canonicalId, {
           ...existing,
           ...r,
+          id: existing?.id || r.id,
           total_volume_kg:
             (r as Record<string, any>).total_volume_kg ??
             existing?.total_volume_kg ??
@@ -494,7 +848,8 @@ export const workoutService = {
       });
 
       return Array.from(map.values()).sort(
-        (a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime()
+        (a, b) =>
+          new Date(b.started_at).getTime() - new Date(a.started_at).getTime()
       );
     } catch {
       return localRows;
@@ -502,21 +857,10 @@ export const workoutService = {
   },
 
   /**
-   * Check for currently in-progress active workout
+   * Check for currently in-progress active workout for the active user scope
    */
   getActiveSession(): LocalWorkoutSessionRow | null {
-    const db = getDatabase();
-    if (db) {
-      try {
-        const row = db.getFirstSync<LocalWorkoutSessionRow>(
-          `SELECT * FROM local_workout_sessions WHERE status = 'in_progress' ORDER BY started_at DESC LIMIT 1`
-        );
-        if (row) return row;
-      } catch {
-        // fallback to in-memory
-      }
-    }
-    return activeSessionInMemory?.status === 'in_progress' ? activeSessionInMemory : null;
+    return readActiveSessionForUser(currentUserId);
   },
 
   /**
@@ -556,56 +900,94 @@ export const workoutService = {
   },
 
   /**
-   * Get workout routines (merged from Supabase workout_plans & local storage)
+   * Get workout routines (isolated per user scope, merged from Supabase workout_plans & local storage)
    */
   async getCustomSplits(): Promise<WorkoutRoutineItem[]> {
-    const localRoutines = await readLocalCustomSplits();
+    const userId = await resolveActiveUserId();
+    if (userId !== GUEST_USER_ID) {
+      await migrateLegacyRoutinesToUser(userId);
+    }
+    const localRoutines = await readLocalCustomSplits(userId);
+
+    if (userId === GUEST_USER_ID) {
+      return localRoutines;
+    }
 
     try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user) {
-        const { data } = await supabase
-          .from('workout_plans')
-          .select('*')
-          .eq('user_id', user.id)
-          .eq('is_archived', false)
-          .order('created_at', { ascending: false });
+      const { data, error } = await supabase
+        .from('workout_plans')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('is_archived', false)
+        .order('created_at', { ascending: false });
 
-        if (data && data.length > 0) {
-          const remoteRoutines: WorkoutRoutineItem[] = data.map((row: any) => {
-            let exercisesList: string[] = [];
-            if (row.description) {
-              try {
-                const meta = JSON.parse(row.description);
-                if (Array.isArray(meta?.exercises) && meta.exercises.length > 0) {
-                  exercisesList = meta.exercises;
-                } else if (Array.isArray(meta?.defaultExercises) && meta.defaultExercises.length > 0) {
-                  exercisesList = meta.defaultExercises;
-                }
-              } catch {
-                exercisesList = [];
+      if (!error && Array.isArray(data)) {
+        const remoteRoutines: WorkoutRoutineItem[] = data.map((row: any) => {
+          let exercisesList: string[] = [];
+          if (row.description) {
+            try {
+              const meta = JSON.parse(row.description);
+              if (Array.isArray(meta?.exercises) && meta.exercises.length > 0) {
+                exercisesList = meta.exercises;
+              } else if (Array.isArray(meta?.defaultExercises) && meta.defaultExercises.length > 0) {
+                exercisesList = meta.defaultExercises;
               }
+            } catch {
+              exercisesList = [];
             }
-            return {
-              id: row.id,
-              title: row.name,
-              defaultExercises: exercisesList,
-              isCustom: true,
-            };
-          });
-
-          const mergedMap = new Map<string, WorkoutRoutineItem>();
-          for (const item of remoteRoutines) mergedMap.set(item.id, item);
-          for (const item of localRoutines) {
-            if (!mergedMap.has(item.id)) mergedMap.set(item.id, item);
           }
+          return {
+            id: row.id,
+            title: row.name,
+            defaultExercises: exercisesList,
+            isCustom: true,
+          };
+        });
 
-          const merged = Array.from(mergedMap.values());
-          await writeLocalCustomSplits(merged);
-          return merged;
+        const mergedMap = new Map<string, WorkoutRoutineItem>();
+        const remoteTitles = new Set(
+          remoteRoutines.map((r) => r.title.trim().toLowerCase())
+        );
+        for (const item of remoteRoutines) mergedMap.set(item.id, item);
+
+        for (const item of localRoutines) {
+          const isUnsyncedLocal =
+            item.id.startsWith('routine_') ||
+            item.id.startsWith('split_') ||
+            !isValidUuid(item.id);
+          if (isUnsyncedLocal && !mergedMap.has(item.id)) {
+            if (!remoteTitles.has(item.title.trim().toLowerCase())) {
+              // Automatically back up unsynced local routine (e.g. recovered "mantap") to Supabase workout_plans
+              try {
+                const { data: inserted } = await supabase
+                  .from('workout_plans')
+                  .insert({
+                    user_id: userId,
+                    name: item.title,
+                    description: JSON.stringify({
+                      exercises: item.defaultExercises,
+                    }),
+                    is_archived: false,
+                  })
+                  .select('*')
+                  .maybeSingle();
+
+                if (inserted?.id) {
+                  mergedMap.set(inserted.id, {
+                    ...item,
+                    id: inserted.id,
+                  });
+                  continue;
+                }
+              } catch {}
+            }
+            mergedMap.set(item.id, item);
+          }
         }
+
+        const merged = Array.from(mergedMap.values());
+        await writeLocalCustomSplits(userId, merged);
+        return merged;
       }
     } catch {
       // offline fallback
@@ -615,13 +997,14 @@ export const workoutService = {
   },
 
   /**
-   * Create and save a new workout routine to local cache & Supabase workout_plans
+   * Create and save a new workout routine to scoped local cache & Supabase workout_plans
    */
   async createCustomSplit(input: {
     title: string;
     defaultExercises: string[];
     exerciseIds?: string[];
   }): Promise<WorkoutRoutineItem> {
+    const userId = await resolveActiveUserId();
     const newRoutine: WorkoutRoutineItem = {
       id: `routine_${Date.now()}`,
       title: input.title.trim(),
@@ -629,15 +1012,12 @@ export const workoutService = {
       isCustom: true,
     };
 
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user) {
+    if (userId !== GUEST_USER_ID) {
+      try {
         const { data } = await supabase
           .from('workout_plans')
           .insert({
-            user_id: user.id,
+            user_id: userId,
             name: newRoutine.title,
             description: JSON.stringify({
               exercises: newRoutine.defaultExercises,
@@ -662,19 +1042,19 @@ export const workoutService = {
               .then(() => {});
           }
         }
+      } catch {
+        // keep local id
       }
-    } catch {
-      // keep local id
     }
 
-    const existing = await readLocalCustomSplits();
+    const existing = await readLocalCustomSplits(userId);
     const updated = [newRoutine, ...existing];
-    await writeLocalCustomSplits(updated);
+    await writeLocalCustomSplits(userId, updated);
     return newRoutine;
   },
 
   /**
-   * Update an existing workout routine in local cache & Supabase workout_plans
+   * Update an existing workout routine in scoped local cache & Supabase workout_plans
    */
   async updateCustomSplit(input: {
     id: string;
@@ -682,6 +1062,7 @@ export const workoutService = {
     defaultExercises: string[];
     exerciseIds?: string[];
   }): Promise<WorkoutRoutineItem> {
+    const userId = await resolveActiveUserId();
     const trimmedTitle = input.title.trim();
     const updatedRoutine: WorkoutRoutineItem = {
       id: input.id,
@@ -690,17 +1071,14 @@ export const workoutService = {
       isCustom: true,
     };
 
-    const existing = await readLocalCustomSplits();
+    const existing = await readLocalCustomSplits(userId);
     const updatedList = existing.map((item) =>
       item.id === input.id ? updatedRoutine : item
     );
-    await writeLocalCustomSplits(updatedList);
+    await writeLocalCustomSplits(userId, updatedList);
 
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user && !input.id.startsWith('split_') && !input.id.startsWith('routine_')) {
+    if (userId !== GUEST_USER_ID && !input.id.startsWith('split_') && !input.id.startsWith('routine_')) {
+      try {
         await supabase
           .from('workout_plans')
           .update({
@@ -710,7 +1088,7 @@ export const workoutService = {
             }),
           })
           .eq('id', input.id)
-          .eq('user_id', user.id);
+          .eq('user_id', userId);
 
         if (Array.isArray(input.exerciseIds)) {
           await supabase
@@ -731,9 +1109,9 @@ export const workoutService = {
               .then(() => {});
           }
         }
+      } catch {
+        // ignore offline error
       }
-    } catch {
-      // ignore offline error
     }
 
     return updatedRoutine;
@@ -743,23 +1121,34 @@ export const workoutService = {
    * Delete a workout routine
    */
   async deleteCustomSplit(id: string): Promise<void> {
-    const existing = await readLocalCustomSplits();
+    const userId = await resolveActiveUserId();
+    const existing = await readLocalCustomSplits(userId);
     const updated = existing.filter((s) => s.id !== id);
-    await writeLocalCustomSplits(updated);
+    await writeLocalCustomSplits(userId, updated);
 
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user && !id.startsWith('split_') && !id.startsWith('routine_')) {
+    if (userId !== GUEST_USER_ID && !id.startsWith('split_') && !id.startsWith('routine_')) {
+      try {
         await supabase
           .from('workout_plans')
           .update({ is_archived: true })
           .eq('id', id)
-          .eq('user_id', user.id);
+          .eq('user_id', userId);
+      } catch {
+        // ignore offline error
       }
-    } catch {
-      // ignore offline error
     }
   },
 };
+
+// Keep workout user scope automatically synchronized with Supabase Auth state
+supabase.auth
+  .getSession()
+  .then(({ data: { session } }) => {
+    applyUserScope(session?.user?.id ?? null);
+  })
+  .catch(() => {});
+
+supabase.auth.onAuthStateChange((_event, session) => {
+  const next = applyUserScope(session?.user?.id ?? null);
+  notifyActiveSessionChanged(readActiveSessionForUser(next));
+});

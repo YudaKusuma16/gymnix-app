@@ -1,4 +1,5 @@
 import { profileService } from '@/features/profile/services/profileService';
+import { workoutService } from '@/features/workout/services/workoutService';
 import { supabase } from '@/lib/supabase';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Linking from 'expo-linking';
@@ -264,11 +265,14 @@ export const authService = {
         const initialName = displayName || 'Athlete';
         const rawUsername = (user.email?.split('@')[0] || 'athlete').toLowerCase().replace(/[^a-z0-9_]/g, '');
         const username = `@${rawUsername}_${user.id.slice(0, 4)}`;
+        const initialAvatar =
+          user.user_metadata?.avatar_url || user.user_metadata?.picture || null;
 
         await supabase.from('profiles').insert({
           id: user.id,
           display_name: initialName,
           username: username,
+          avatar_path: initialAvatar,
           updated_at: new Date().toISOString(),
         });
       }
@@ -281,6 +285,8 @@ export const authService = {
    * Sign out current user
    */
   async signOut() {
+    profileService.clearCachedProfile();
+    workoutService.setUserScope(null);
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
   },

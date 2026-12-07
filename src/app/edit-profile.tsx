@@ -36,9 +36,13 @@ export default function EditProfileScreen() {
       ? cachedProfile.homeGym.name
       : ''
   );
-  const [bio, setBio] = useState('');
-  const [gender, setGender] = useState<'Male' | 'Female'>('Male');
-  const [age, setAge] = useState('');
+  const [bio, setBio] = useState(() => cachedProfile?.bio || '');
+  const [gender, setGender] = useState<'Male' | 'Female'>(() =>
+    String(cachedProfile?.gender || '').toLowerCase() === 'female' ? 'Female' : 'Male'
+  );
+  const [age, setAge] = useState(() =>
+    cachedProfile?.age && cachedProfile.age > 0 ? String(cachedProfile.age) : ''
+  );
   const [height, setHeight] = useState(() =>
     cachedProfile?.vitals.heightCm && cachedProfile.vitals.heightCm > 0
       ? cachedProfile.vitals.heightCm.toString()
@@ -101,9 +105,14 @@ export default function EditProfileScreen() {
     (async () => {
       try {
         const p = await profileService.getProfile();
-        if (p.fullName) setFullName(p.fullName);
-        if (p.username) setUsername(p.username);
+        if (p.fullName && p.fullName !== 'User') setFullName(p.fullName);
+        if (p.username && p.username !== '@user') setUsername(p.username);
         if (p.homeGym?.name && p.homeGym.name !== 'No Gym Selected') setHomeGym(p.homeGym.name);
+        if (p.bio) setBio(p.bio);
+        if (p.gender) {
+          setGender(p.gender.toLowerCase() === 'female' ? 'Female' : 'Male');
+        }
+        if (p.age && p.age > 0) setAge(String(p.age));
         if (p.vitals.heightCm > 0) setHeight(p.vitals.heightCm.toString());
         if (p.vitals.weightKg > 0) setWeight(p.vitals.weightKg.toString());
         if (p.trainingProgram.primaryObjective && p.trainingProgram.primaryObjective !== '-') {
@@ -263,18 +272,36 @@ export default function EditProfileScreen() {
         }
       }
 
+      const currentProfile = await profileService.getProfile();
+      if (!currentProfile.id) {
+        Alert.alert(
+          'Login Diperlukan',
+          'Silakan Sign In terlebih dahulu agar profil dan foto kamu tersimpan permanen di akun Gymnix.',
+          [
+            { text: 'Batal', style: 'cancel' },
+            {
+              text: 'Sign In',
+              onPress: () => router.push('/(auth)/sign-in'),
+            },
+          ]
+        );
+        return;
+      }
+
       const updated = await profileService.updateProfile({
         fullName,
         username,
         homeGym,
         bio,
         gender,
+        age: parseInt(age, 10) || undefined,
         height: parseFloat(height) || undefined,
         weight: parseFloat(weight) || undefined,
         goal,
         experience,
         frequency,
         avatarPath: finalAvatarPath,
+        avatarUrl: resolvedAvatarUrl,
       });
 
       if (!updated) {
@@ -282,7 +309,6 @@ export default function EditProfileScreen() {
         return;
       }
 
-      profileService.setCachedProfile(fullName, resolvedAvatarUrl);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.back();
     } catch (e: any) {

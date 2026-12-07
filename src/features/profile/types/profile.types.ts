@@ -3,6 +3,9 @@ export interface AthleteProfile {
   fullName: string;
   username: string;
   avatarUrl?: string | null;
+  bio?: string;
+  gender?: string;
+  age?: number | null;
   initials: string;
   memberSince: string;
   tier: 'Athlete' | 'Pro Athlete' | 'Coach';
