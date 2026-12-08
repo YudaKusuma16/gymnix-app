@@ -5,6 +5,19 @@ import { DEFAULT_PROFILE } from '@/features/profile/services/profileService';
 import type { AthleteProfile } from '@/features/profile/types/profile.types';
 import { renderWithProviders } from '@/test-utils/renderWithProviders';
 
+jest.mock('@/lib/supabase', () => ({
+  supabase: {
+    auth: {
+      getSession: jest.fn().mockResolvedValue({ data: { session: null } }),
+      getUser: jest.fn().mockResolvedValue({ data: { user: null } }),
+      onAuthStateChange: jest.fn(() => ({
+        data: { subscription: { unsubscribe: jest.fn() } },
+      })),
+    },
+    from: jest.fn(),
+  },
+}));
+
 const AUTHENTICATED_PROFILE: AthleteProfile = {
   ...DEFAULT_PROFILE,
   id: '550e8400-e29b-41d4-a716-446655440000',
