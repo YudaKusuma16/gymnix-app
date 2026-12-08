@@ -1,0 +1,19 @@
+# Maestro E2E Flow 2: Browse Exercise Library & View Muscle Anatomy Detail
+appId: host.exp.exponent
+---
+- tapOn: "Workout"
+- assertVisible: "Workout"
+- assertVisible: "Exercise Library"
+- tapOn: "Exercise Library"
+- tapOn:
+    text: "Search.*"
+    optional: true
+- inputText: "Bench"
+- hideKeyboard
+- assertVisible:
+    text: ".*Bench.*"
+- tapOn:
+    text: ".*Bench.*"
+    index: 0
+- assertVisible:
+    text: ".*Muscle.*|.*Instructions.*|.*Equipment.*"

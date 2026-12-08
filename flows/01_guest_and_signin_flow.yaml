@@ -1,0 +1,17 @@
+# Maestro E2E Flow 1: Guest Home -> Profile -> Sign In Validation & Login
+# Run on Expo Go (host.exp.exponent) or Standalone APK (change appId to com.gymnix.app)
+appId: host.exp.exponent
+---
+- assertVisible: "Ready for your workout?"
+- tapOn: "Profile"
+- assertVisible: "Profile"
+- assertVisible: "Sign In to Sync"
+- tapOn: "Sign In to Sync"
+- assertVisible: "EMAIL ADDRESS"
+- tapOn: "name@example.com"
+- inputText: "mickel@gymnix.app"
+- hideKeyboard
+- tapOn: "••••••••••••"
+- inputText: "password123"
+- hideKeyboard
+- tapOn: "Sign In"

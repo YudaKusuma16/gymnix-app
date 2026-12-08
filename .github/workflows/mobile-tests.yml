@@ -1,0 +1,36 @@
+name: Mobile Tests & Quality Assurance
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  unit-and-component-tests:
+    name: Typecheck, Lint & Jest Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm install --omit=optional
+
+      - name: Static TypeScript Check
+        run: npx tsc --noEmit
+
+      - name: Expo ESLint Check
+        run: npx expo lint
+
+      - name: Run Jest Unit & RNTL Component Tests with Coverage
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: https://test-project.supabase.co
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: test-anon-key
+        run: npm test -- --coverage --watchAll=false

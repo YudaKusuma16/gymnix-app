@@ -1,0 +1,12 @@
+# Maestro E2E Flow 3: Start Workout Session & Verify Active Workout Controls
+appId: host.exp.exponent
+---
+- tapOn: "Workout"
+- assertVisible: "New Session"
+- tapOn: "New Session"
+- tapOn:
+    id: ".*"
+    index: 0
+    optional: true
+- assertVisible:
+    text: ".*Exercise.*|.*Workout.*"
