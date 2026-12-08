@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import type { Ionicons } from '@expo/vector-icons';
 import type { ComponentProps } from 'react';
 import {
   Modal,
@@ -33,16 +33,11 @@ export function ConfirmModal({
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   destructive = false,
-  icon,
   backgroundColor,
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
   const accentColor = destructive ? '#EF4444' : '#BE3144';
-  const resolvedIcon =
-    icon === null
-      ? null
-      : (icon ?? (destructive ? 'trash-outline' : 'checkmark-circle-outline'));
 
   return (
     <Modal
@@ -57,23 +52,6 @@ export function ConfirmModal({
             backgroundColor ? { backgroundColor } : null,
           ]}
           onPress={(e) => e.stopPropagation()}>
-          {resolvedIcon !== null && (
-            <View
-              style={[
-                styles.iconCircle,
-                {
-                  backgroundColor: destructive
-                    ? 'rgba(239, 68, 68, 0.14)'
-                    : 'rgba(190, 49, 68, 0.16)',
-                  borderColor: destructive
-                    ? 'rgba(239, 68, 68, 0.35)'
-                    : 'rgba(190, 49, 68, 0.4)',
-                },
-              ]}>
-              <Ionicons name={resolvedIcon} size={22} color={accentColor} />
-            </View>
-          )}
-
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.message}>{message}</Text>
 
@@ -115,7 +93,7 @@ const styles = StyleSheet.create({
   card: {
     width: '100%',
     maxWidth: 360,
-    backgroundColor: '#0E0E12',
+    backgroundColor: '#000000',
     borderRadius: 22,
     borderCurve: 'continuous',
     borderWidth: 1,
@@ -124,15 +102,6 @@ const styles = StyleSheet.create({
     paddingTop: 22,
     paddingBottom: 18,
     alignItems: 'center',
-  },
-  iconCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 14,
   },
   title: {
     fontFamily: FONTS.extrabold,

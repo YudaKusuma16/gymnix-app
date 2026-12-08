@@ -6,7 +6,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { supabase } from '@/lib/supabase';
-import { syncQueueService } from '@/features/workout/services/syncQueueService';
+import { syncQueueService } from '@/lib/sync/syncQueue';
 import { DistanceUnit, HeightUnit, WeightUnit } from '../types/settings.types';
 
 export interface UserSettingsData {

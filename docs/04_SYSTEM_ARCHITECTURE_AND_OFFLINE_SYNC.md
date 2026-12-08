@@ -1,186 +1,79 @@
 # System Architecture & Offline-First Sync Specification: Gymnix
 
-Dokumen ini menjelaskan arsitektur teknis end-to-end, pemisahan lapisan sistem (*multi-tier architecture*), manajemen *state* pada aplikasi mobile, serta mekanisme **Offline-First Synchronization Engine** pada aplikasi **Gymnix**.
+Dokumen ini menjelaskan arsitektur teknis end-to-end aplikasi **Gymnix** sesuai implementasi aktual pada codebase (**Expo SDK 58 + expo-sqlite + Supabase**).
 
 ---
 
-## 1. Arsitektur Sistem Menyeluruh (5-Tier Architecture)
-
-Sistem Gymnix dirancang dengan arsitektur berorientasi ketahanan (*resilience*) untuk menjamin ketersediaan tinggi di kondisi jaringan buruk:
+## 1. Arsitektur Sistem Menyeluruh
 
 ```mermaid
 flowchart TB
-    subgraph Tier1["1. Mobile Client Tier (React Native / Expo SDK 58)"]
-        UI["UI Layer (NativeWind, SF Pro Rounded, True Black #000000)"]
-        Zustand["Global State Manager (Zustand Stores)"]
-        SyncEngine["Offline Sync Engine (NetInfo + FIFO Queue)"]
-        L1Storage[("L1 Local Storage: MMKV & SQLite")]
-        HttpClient["HTTP Client (Axios + Auth Interceptors)"]
+    subgraph Client["1. Mobile Client (Expo SDK 58 / React Native)"]
+        Router["Expo Router (src/app/)"]
+        Features["Feature Modules (src/features/*)"]
+        SQLite[("expo-sqlite (gymnix.db + PRAGMA user_version)")]
+        SyncQueue["Outbox Sync Queue (src/lib/sync/syncQueue.ts)"]
+        SecureStore["expo-secure-store (Session & Routines)"]
 
-        UI --> Zustand
-        Zustand <--> L1Storage
-        Zustand --> SyncEngine
-        SyncEngine --> HttpClient
+        Router --> Features
+        Features --> SQLite
+        Features --> SecureStore
+        Features --> SyncQueue
     end
 
-    subgraph Tier2["2. Security & Gateway Tier"]
-        NGINX["NGINX Reverse Proxy (TLS 1.3 Termination & Brotli/Gzip)"]
-        RateLimit["Rate Limiting & DDOS Shield"]
-        AuthGuard["JWT Verification & RBAC Middleware"]
-
-        NGINX --> RateLimit --> AuthGuard
+    subgraph Supabase["2. Supabase Platform"]
+        Auth["Supabase Auth (Email + Google OAuth)"]
+        PostgREST["PostgreSQL + Row Level Security (12 Tables)"]
+        Storage["Supabase Storage (avatars, progress-photos, user-attachments)"]
+        EdgeFn["Edge Functions (ai-chat, gyms-nearby)"]
     end
 
-    HttpClient -- "HTTPS / REST JSON (Client-UUIDs)" --> NGINX
-
-    subgraph Tier3["3. Modular Application Services Tier (Node.js)"]
-        AuthSvc["Auth & Identity Service"]
-        UserSvc["User Profile & Onboarding Service (BMR/TDEE)"]
-        WorkoutSvc["Workout Logger & Session Service"]
-        MetricSvc["Analytics, Streak & Tonnage Service"]
-        GymSvc["Gym Explorer & Leaderboard Service"]
+    subgraph External["3. External APIs (Server-side Secrets)"]
+        Gemini["Google Gemini API"]
+        Places["Geoapify Places & Place Details API"]
     end
 
-    AuthGuard --> AuthSvc
-    AuthGuard --> UserSvc
-    AuthGuard --> WorkoutSvc
-    AuthGuard --> MetricSvc
-    AuthGuard --> GymSvc
-
-    subgraph Tier4["4. Background Worker & Queue Tier"]
-        Queue["BullMQ Message Broker"]
-        StreakWorker["Daily Streak Recalculator (Midnight Cron)"]
-        SchedulerWorker["Cache Invalidator & Maintenance"]
-
-        MetricSvc -.-> Queue
-        Queue --> StreakWorker
-        Queue --> SchedulerWorker
-    end
-
-    subgraph Tier5["5. Persistence & In-Memory Tier"]
-        MySQL[("Primary DB: MySQL 8.0 (InnoDB Engine - Single Source of Truth)")]
-        RedisCache[("L2 In-Memory Cache: Redis 7.x (Sessions, Counters, Dashboard)")]
-    end
-
-    AuthSvc & UserSvc & WorkoutSvc & MetricSvc & GymSvc <--> MySQL
-    AuthSvc & MetricSvc & GymSvc <--> RedisCache
-    StreakWorker & SchedulerWorker <--> MySQL
-    StreakWorker & SchedulerWorker <--> RedisCache
+    Features --> Auth
+    Features --> Storage
+    SyncQueue -->|"Upsert via Deterministic UUID"| PostgREST
+    Features -->|"supabase.functions.invoke"| EdgeFn
+    EdgeFn --> Gemini
+    EdgeFn --> Places
 ```
 
 ---
 
-## 2. Arsitektur Client-Side State Management (Zustand)
+## 2. Struktur Kode Client (`src/`)
 
-Manajemen state aplikasi mobile menggunakan **Zustand** karena sifatnya yang ringan (*zero-boilerplate*), performa tinggi, dan mudah dihubungkan dengan *storage middleware* lokal.
-
-### Pembagian Slices State:
-
-1. **`useAuthStore`:**
-   * State: `user`, `accessToken`, `refreshToken`, `isAuthenticated`, `isOnboarded`.
-   * Persistensi: Menggunakan MMKV terenkripsi (*Secure KeyStore/Keychain*).
-2. **`useWorkoutSessionStore`:**
-   * State: `activeSessionId`, `startTime`, `elapsedSeconds`, `templateId`, `exercises: []`, `isRestTimerRunning`, `restRemainingSeconds`.
-   * Operasi: `startSession()`, `addExercise()`, `logSet(exerciseId, setNumber, weight, reps)`, `removeSet()`, `finishSession()`.
-   * Karakteristik: Seluruh perubahan mutasi set langsung disimpan ke *local storage* secara real-time.
-3. **`useOfflineSyncStore`:**
-   * State: `mutationQueue: []`, `isSyncing: boolean`, `lastSyncedAt: Date`, `pendingMutationsCount: number`.
-   * Operasi: `enqueueMutation(mutation)`, `flushQueue()`, `clearFailedMutations()`.
+- **`src/app/`**: File-based routing (Expo Router). Route dijaga tetap tipis dan mendelegasikan tampilan ke `src/features/*/screens/`.
+- **`src/features/`**: Modul per domain (`auth`, `exercises`, `workout`, `profile`, `settings`, `gyms`, `home`, `assistant`).
+- **`src/lib/`**: Infrastruktur bersama:
+  - `supabase.ts`: Klien Supabase dengan adapter `expo-secure-store` (native) / `localStorage` (web).
+  - `sqlite.ts` (+ `sqlite.web.ts`): Inisialisasi database lokal dan migrasi inkremental berbasis `PRAGMA user_version`.
+  - `sync/syncQueue.ts`: Outbox queue lintas-feature untuk sinkronisasi offline-first ke Supabase.
+  - `storage.ts`: Helper upload & signed/public URL untuk Supabase Storage.
 
 ---
 
-## 3. Strategi Offline-First & Sync Engine
+## 3. Strategi Offline-First & Outbox Sync Engine
 
-### 3.1 Permasalahan Sinyal di Gym
-Area gym (terutama *basement*, lantai bawah tanah, atau gedung tertutup logam) sering kali mengalami sinyal seluler nol atau *intermittent* (terputus-putus). Jika aplikasi bergantung pada request-response synchronous server, lifter akan mengalami *freezing screen*, tombol berputar (*loading spinners*), atau data set yang hilang.
+### 3.1 Mengapa Local-First
+Area gym sering memiliki sinyal seluler lemah atau terputus. Pencatatan set latihan tidak boleh menunggu respons jaringan.
 
-### 3.2 Tiga Pilar Mekanisme Offline Gymnix
-
-#### 1. Client-Generated UUIDs (v4)
-* **Aturan Mutlak:** Primary Key untuk tabel `workout_sessions`, `session_exercises`, dan `exercise_sets` dibuat di sisi ponsel menggunakan `uuidv4()` saat tombol ditekan.
-* **Manfaat:** Data memiliki identitas permanen sebelum dikirim ke backend. Tidak ada ketergantungan pada *auto-increment ID* server, sehingga set dapat dibuat, diubah, atau dihapus saat offline tanpa risiko benturan ID (*ID collision*).
-
-#### 2. Optimistic UI Updates
-* Ketika pengguna menekan tombol centang pada baris set latihan:
-  1. UI segera berubah menjadi centang aktif merah `#BE3144`.
-  2. Getaran taktil (*haptic pulse*) aktif.
-  3. Data langsung ditulis ke penyimpanan lokal (MMKV/SQLite).
-  4. Sebuah event mutasi dimasukkan ke dalam antrean sinkronisasi (*FIFO Mutation Queue*).
-
-#### 3. FIFO Mutation Queue & Batch Synchronization
-Struktur objek antrean mutasi offline:
-```typescript
-interface OfflineMutation {
-  id: string;               // UUID lokal untuk mutasi
-  endpoint: string;         // e.g., '/api/workouts/sessions/sets'
-  method: 'POST' | 'PUT' | 'DELETE';
-  payload: Record<string, any>;
-  timestamp: number;        // UTC epoch millis
-  retryCount: number;
-}
-```
-
-* **Alur Sinkronisasi Saat Jaringan Terhubung:**
-  ```mermaid
-  sequenceDiagram
-      autonumber
-      participant App as Gymnix Mobile App
-      participant Net as NetInfo Listener
-      participant Queue as Local Mutation Queue (MMKV)
-      participant API as Backend Gateway (/batch-sync)
-      participant DB as MySQL 8.0 (InnoDB)
-
-      App->>Queue: Simpan Set Latihan (Offline UUID)
-      Note over App,Queue: State lokal diperbarui < 5ms (Optimistic)
-      
-      Net-->>App: Event Online: Koneksi Internet Pulih
-      App->>Queue: Baca seluruh antrean tertunda (FIFO)
-      App->>API: POST /api/workouts/sessions/batch-sync (Array of mutations)
-      
-      rect rgb(15, 23, 42)
-          Note over API,DB: Jalankan Transaksi Atomik (InnoDB)
-          API->>DB: INSERT / UPDATE Sets ON DUPLICATE KEY UPDATE
-          DB-->>API: Transaksi Berhasil (Commit)
-      end
-      
-      API-->>App: HTTP 200 { success: true, synced_count: 5 }
-      App->>Queue: Bersihkan mutasi yang berhasil (Purge Queue)
-      App->>App: Perbarui UI (Sync Badge: All Synced)
-  ```
-
-### 3.3 Resolusi Konflik (Conflict Resolution)
-* **Skenario Update Set Bersamaan:** Menggunakan prinsip **"Last-Write-Wins" (LWW)** berdasarkan `timestamp` milidetik UTC klien.
-* **Skenario Idempotensi:** Endpoint `/api/workouts/sessions/sets` dan `/batch-sync` bersifat *idempotent*. Jika paket jaringan dikirim ulang (*retry*) karena timeout, database menggunakan klausa `ON DUPLICATE KEY UPDATE` berbasis UUID sehingga tidak akan menghasilkan baris duplikat.
+### 3.2 Mekanisme Utama
+1. **Deterministic & Client UUIDs (`src/utils/uuid.ts`):**
+   - Sesi lokal menggunakan `generateUuidV4()` saat dimulai.
+   - Saat dikirim ke Supabase, ID lokal dinormalisasi dengan `toDeterministicUuid()` sehingga operasi `upsert` bersifat idempotent tanpa risiko duplikasi.
+2. **SQLite sebagai Source of Truth Lokal (`src/lib/sqlite.ts`):**
+   - Sesi (`local_workout_sessions`), log latihan (`local_workout_logs`), set (`local_workout_sets`), cache latihan, cache profil, dan riwayat AI chat tersimpan langsung di SQLite.
+   - Perubahan skema dikelola via array `MIGRATIONS` menggunakan `PRAGMA user_version`.
+3. **Outbox Queue (`src/lib/sync/syncQueue.ts`):**
+   - Mutasi (`session`, `log`, `set`, `profile`, `settings`) dimasukkan ke tabel `sync_queue` dengan status `pending`.
+   - `processQueue()` mengirim batch ke Supabase jika ada sesi terautentikasi (melewati entri `guest_local`), mencatat `retry_count` hingga maksimal 5 kali, dan membersihkan entri `synced` yang lebih dari 7 hari (`purgeOldSynced`).
 
 ---
 
-## 4. Multi-Tier Caching Architecture
+## 4. Keamanan & Edge Functions
 
-Untuk mencapai performa respons sub-50ms di perangkat:
-
-```
-[Mobile Storage: MMKV & SQLite (L1 Cache)]
-        ↓  (HTTPS TLS 1.3)
-[Gateway: NGINX Reverse Proxy (Static Cache)]
-        ↓  
-[Server In-Memory: Redis 7.x (L2 Cache)]
-        ↓  (Cache Miss)
-[Primary DB: MySQL 8.0 (InnoDB Engine)]
-```
-
-| Tingkat Cache | Teknologi | Objek yang Disimpan | TTL / Masa Berlaku | Strategi Invalidasi |
-| :--- | :--- | :--- | :--- | :--- |
-| **L1 (Client)** | MMKV / SQLite | Sesi berjalan, set offline, katalog gerakan lokal, beban lalu (`previous_weight`) | Permanen / Sesi | Dihapus setelah sesi selesai & tersinkronisasi |
-| **Gateway** | NGINX | Katalog latihan umum, daftar kategori otot, aset statis | 1 Jam | Otomatis via header `ETag` |
-| **L2 (Server)** | Redis 7.x | Summary dashboard pengguna, grafik tonase mingguan, JWT blacklist | 15 Menit | Langsung di-*purge* saat sesi diselesaikan (`finishSession`) |
-| **Database** | MySQL 8.0 | *Single Source of Truth* seluruh entitas | Permanen | ACID Transactional Commit |
-
----
-
-## 5. Keamanan & Penanganan Sesi Jaringan
-
-1. **Token Flow:**
-   * Access Token JWT berumur pendek (15 menit).
-   * Refresh Token berumur panjang (30 hari) disimpan dalam *SecureStore* perangkat dengan rotasi token setiap kali digunakan (*Refresh Token Rotation*).
-2. **Offline Grace Period:**
-   * Aplikasi mengizinkan pengguna tetap melakukan pencatatan latihan offline meskipun masa berlaku Access Token habis saat tidak ada internet, selama sesi lokal belum di-*logout* secara eksplisit. Validasi token ditangguhkan hingga koneksi internet kembali pulih.
+- **Row Level Security (`supabase/migrations/`):** Seluruh tabel data pengguna hanya dapat diakses oleh pemiliknya (`auth.uid() = user_id`), sedangkan katalog `exercises` bersifat read-only untuk publik (`anon` & `authenticated`).
+- **API Keys Server-Side:** `GEMINI_API_KEY` dan `GEOAPIFY_API_KEY` disimpan sebagai Supabase Secrets dan hanya diakses dari Edge Functions (`ai-chat`, `gyms-nearby`), tidak pernah di-bundle ke aplikasi client.

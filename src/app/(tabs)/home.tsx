@@ -450,9 +450,9 @@ export default function HomeScreen() {
                   <Ionicons name="barbell-outline" size={16} color="#71717A" />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.recentEmptyTitle}>Belum ada sesi selesai</Text>
+                  <Text style={styles.recentEmptyTitle}>No completed sessions yet</Text>
                   <Text style={styles.recentEmptySub}>
-                    Selesaikan latihan pertamamu untuk melihat ringkasan progres di sini.
+                    Complete your first workout to see your progress summary here.
                   </Text>
                 </View>
               </View>

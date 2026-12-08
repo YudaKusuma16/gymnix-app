@@ -11,62 +11,17 @@ const DB_NAME = 'gymnix.db';
 let dbInstance: SQLiteDatabase | null = null;
 let sqliteAvailable: boolean | null = null;
 
-function isExpoSQLiteAvailable(): boolean {
-  if (Platform.OS === 'web') return false;
-  try {
-    // Check if native module exists before requiring expo-sqlite to avoid uncaught native module error in standard Expo Go
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { requireOptionalNativeModule } = require('expo-modules-core');
-    return Boolean(requireOptionalNativeModule('ExpoSQLite'));
-  } catch {
-    return false;
-  }
+interface SqliteMigration {
+  version: number;
+  name: string;
+  sql: string;
 }
 
-function getSQLiteModule(): typeof import('expo-sqlite') | null {
-  if (sqliteAvailable === false) return null;
-  if (!isExpoSQLiteAvailable()) {
-    sqliteAvailable = false;
-    return null;
-  }
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const mod = require('expo-sqlite');
-    sqliteAvailable = true;
-    return mod;
-  } catch {
-    sqliteAvailable = false;
-    return null;
-  }
-}
-
-export function getDatabase(): SQLiteDatabase | null {
-  if (Platform.OS === 'web') {
-    return null; // SQLite native is bypassed on web
-  }
-  if (!dbInstance) {
-    try {
-      const sqlite = getSQLiteModule();
-      if (!sqlite) return null;
-      dbInstance = sqlite.openDatabaseSync(DB_NAME);
-      initLocalSchema(dbInstance);
-    } catch (err) {
-      console.warn('[SQLite] Failed to open SQLite database:', err);
-      return null;
-    }
-  }
-  return dbInstance;
-}
-
-/**
- * Initialize local SQLite schema (Section 10.2)
- */
-function initLocalSchema(db: SQLiteDatabase) {
-  try {
-    db.execSync(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA foreign_keys = ON;
-
+const MIGRATIONS: SqliteMigration[] = [
+  {
+    version: 1,
+    name: 'initial_schema',
+    sql: `
       -- 1. Local Workout Sessions
       CREATE TABLE IF NOT EXISTS local_workout_sessions (
         id TEXT PRIMARY KEY,
@@ -108,7 +63,7 @@ function initLocalSchema(db: SQLiteDatabase) {
         FOREIGN KEY (workout_log_id) REFERENCES local_workout_logs(id) ON DELETE CASCADE
       );
 
-      -- 4. Outbox / Sync Queue (Section 10.2 & 10.3)
+      -- 4. Outbox / Sync Queue
       CREATE TABLE IF NOT EXISTS sync_queue (
         id TEXT PRIMARY KEY,
         entity_type TEXT NOT NULL, -- 'session' | 'log' | 'set' | 'profile' | 'settings'
@@ -123,7 +78,7 @@ function initLocalSchema(db: SQLiteDatabase) {
 
       CREATE INDEX IF NOT EXISTS idx_sync_queue_status ON sync_queue (status, created_at);
 
-      -- 5. Offline Exercises Cache (Section 3.3)
+      -- 5. Offline Exercises Cache
       CREATE TABLE IF NOT EXISTS cached_exercises (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -151,10 +106,121 @@ function initLocalSchema(db: SQLiteDatabase) {
         training_frequency TEXT,
         updated_at TEXT NOT NULL
       );
-    `);
-  } catch (err) {
-    console.error('[SQLite] Failed to initialize local database schema:', err);
+
+      -- 7. AI Assistant Chat Sessions
+      CREATE TABLE IF NOT EXISTS local_ai_chat_sessions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        last_message TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        sync_status TEXT NOT NULL DEFAULT 'pending'
+      );
+
+      -- 8. AI Assistant Chat Messages
+      CREATE TABLE IF NOT EXISTS local_ai_chat_messages (
+        id TEXT PRIMARY KEY,
+        chat_id TEXT NOT NULL,
+        sender TEXT NOT NULL,
+        text TEXT NOT NULL,
+        recommendation TEXT,
+        suggested_routine TEXT,
+        suggested_meal_plan TEXT,
+        saved_routine INTEGER NOT NULL DEFAULT 0,
+        saved_meal INTEGER NOT NULL DEFAULT 0,
+        timestamp_label TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (chat_id) REFERENCES local_ai_chat_sessions(id) ON DELETE CASCADE
+      );
+
+      -- 9. Saved AI Meal Plans
+      CREATE TABLE IF NOT EXISTS local_saved_meal_plans (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        subtitle TEXT,
+        items_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        sync_status TEXT NOT NULL DEFAULT 'pending'
+      );
+    `,
+  },
+];
+
+function isExpoSQLiteAvailable(): boolean {
+  if (Platform.OS === 'web') return false;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { requireOptionalNativeModule } = require('expo-modules-core');
+    return Boolean(requireOptionalNativeModule('ExpoSQLite'));
+  } catch {
+    return false;
   }
 }
 
+function getSQLiteModule(): typeof import('expo-sqlite') | null {
+  if (sqliteAvailable === false) return null;
+  if (!isExpoSQLiteAvailable()) {
+    sqliteAvailable = false;
+    return null;
+  }
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('expo-sqlite');
+    sqliteAvailable = true;
+    return mod;
+  } catch {
+    sqliteAvailable = false;
+    return null;
+  }
+}
 
+function runMigrations(db: SQLiteDatabase) {
+  try {
+    db.execSync(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
+    `);
+
+    const row = db.getFirstSync<{ user_version: number }>('PRAGMA user_version');
+    let currentVersion = row?.user_version ?? 0;
+
+    for (const migration of MIGRATIONS) {
+      if (migration.version <= currentVersion) continue;
+      db.execSync(`
+        BEGIN IMMEDIATE;
+        ${migration.sql}
+        PRAGMA user_version = ${migration.version};
+        COMMIT;
+      `);
+      currentVersion = migration.version;
+    }
+  } catch (err) {
+    try {
+      db.execSync('ROLLBACK;');
+    } catch {
+      // ignore if no transaction is active
+    }
+    console.error('[SQLite] Failed to run local database migrations:', err);
+  }
+}
+
+export function getDatabase(): SQLiteDatabase | null {
+  if (Platform.OS === 'web') {
+    return null;
+  }
+  if (!dbInstance) {
+    try {
+      const sqlite = getSQLiteModule();
+      if (!sqlite) return null;
+      dbInstance = sqlite.openDatabaseSync(DB_NAME);
+      runMigrations(dbInstance);
+    } catch (err) {
+      console.warn('[SQLite] Failed to open SQLite database:', err);
+      return null;
+    }
+  }
+  return dbInstance;
+}

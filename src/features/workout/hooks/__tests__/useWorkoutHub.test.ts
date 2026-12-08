@@ -72,4 +72,24 @@ describe('useWorkoutHub ViewModel Hook', () => {
     });
     expect(mockPush).toHaveBeenCalledWith('/exercise-list');
   });
+
+  it('changes week page within bounds and switches week via selectDay', async () => {
+    const { result } = await renderHook(() => useWorkoutHub());
+
+    await act(async () => {
+      result.current.changeWeekPage(0);
+    });
+    expect(result.current.currentWeekPage).toBe(0);
+
+    await act(async () => {
+      result.current.changeWeekPage(999);
+    });
+    expect(result.current.currentWeekPage).toBe(16);
+
+    await act(async () => {
+      result.current.selectDay(2, 5);
+    });
+    expect(result.current.currentWeekPage).toBe(5);
+    expect(result.current.selectedCalendarDay).toBe(2);
+  });
 });

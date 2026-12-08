@@ -135,4 +135,25 @@ describe('useExerciseList ViewModel Hook', () => {
     expect(result.current.error).toBe('Network Error');
     expect(result.current.exercises).toHaveLength(0);
   });
+
+  it('filters by searchQuery and fetches on mount when memory cache is stale', async () => {
+    mockedService.getCachedSync.mockReturnValue([]);
+    mockedService.hasFreshMemoryCache.mockReturnValue(false);
+    mockedService.getAll.mockResolvedValue(MOCK_EXERCISES);
+
+    const { result } = await renderHook(() => useExerciseList());
+
+    await waitFor(() => {
+      expect(result.current.exercises).toHaveLength(3);
+    });
+
+    await act(async () => {
+      result.current.setSearchQuery('squat');
+    });
+
+    await waitFor(() => {
+      expect(result.current.filteredExercises).toHaveLength(1);
+    });
+    expect(result.current.filteredExercises[0].id).toBe('0003');
+  });
 });

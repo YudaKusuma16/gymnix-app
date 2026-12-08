@@ -1,56 +1,46 @@
-# Welcome to your Expo app 👋
+# Gymnix
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Aplikasi fitness & workout tracking offline-first berbasis **Expo (SDK 58)**, **React Native**, **Expo Router**, **expo-sqlite**, dan **Supabase**.
 
-## Get started
+## Fitur Utama
 
-1. Install dependencies
+- **Home Dashboard:** Ringkasan volume mingguan, sesi rekomendasi, dan progres latihan.
+- **Workout Hub & Active Logger:** Kalender mingguan, custom routines, katalog latihan dengan body muscle highlighter, pencatatan set/beban/reps real-time, rest timer, dan background notification.
+- **AI Training Assistant:** Konsultasi program latihan dan rencana makan berbasis Gemini melalui Supabase Edge Function (`ai-chat`), lengkap dengan riwayat chat lokal & saved meal plans.
+- **Nearby Gyms Finder:** Pencarian gym terdekat berbasis GPS via Supabase Edge Function (`gyms-nearby` / Geoapify).
+- **Profile & Analytics:** Body vitals, personal records (SBD), lifetime stats, dan 12-week consistency heatmap.
+- **Guest Mode & Offline-First:** Mendukung penggunaan tanpa login (`guest_local`) serta sinkronisasi otomatis via SQLite outbox (`sync_queue`) saat user login.
 
+## Tech Stack
+
+- **Mobile:** Expo SDK 58 · React Native 0.88 · React 19 · Expo Router · NativeWind
+- **Local Persistence:** `expo-sqlite` (dengan migrasi `PRAGMA user_version`) · `expo-secure-store`
+- **Backend & Auth:** Supabase (PostgreSQL + RLS, Auth + Google OAuth, Storage, Edge Functions)
+- **Testing & Quality:** Jest + React Native Testing Library · ESLint · TypeScript · Maestro E2E (`flows/`)
+
+## Menjalankan Proyek
+
+1. Install dependencies:
    ```bash
    npm install
    ```
-
-2. Start the app
-
+2. Salin `.env.example` menjadi `.env` dan isi `EXPO_PUBLIC_SUPABASE_URL` serta `EXPO_PUBLIC_SUPABASE_ANON_KEY`.
+3. Jalankan dev server:
    ```bash
    npx expo start
    ```
 
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Scripts
 
 ```bash
-npm run reset-project
+npm run lint        # ESLint (expo lint)
+npm run typecheck   # TypeScript check (tsc --noEmit)
+npm test            # Jest unit & component tests
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+## Supabase (Migrasi & Edge Functions)
 
-### Other setup steps
-
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+- Migrasi & RLS policy: `supabase/migrations/` (`npx supabase db push --remote`)
+- Edge Functions:
+  - `supabase/functions/ai-chat` (memerlukan secret `GEMINI_API_KEY`)
+  - `supabase/functions/gyms-nearby` (memerlukan secret `GEOAPIFY_API_KEY`)

@@ -142,4 +142,27 @@ describe('useSignIn ViewModel Hook (Login Flow)', () => {
     expect(authService.signInWithGoogle).toHaveBeenCalledTimes(1);
     expect(mockReplace).toHaveBeenCalledWith('/(tabs)/home');
   });
+
+  it('handles Google Sign-In failure and resetPasswordForEmail error', async () => {
+    (authService.signInWithGoogle as jest.Mock).mockRejectedValue(
+      new Error('OAuth cancelled')
+    );
+    (supabase.auth.resetPasswordForEmail as jest.Mock).mockResolvedValue({
+      error: new Error('Rate limit'),
+    });
+
+    const { result } = await renderHook(() => useSignIn());
+
+    await act(async () => {
+      result.current.setEmail('mickel@gymnix.app');
+    });
+
+    await act(async () => {
+      await result.current.handleForgotPassword();
+      await result.current.handleGoogleSignIn();
+    });
+
+    expect(result.current.errorMessage).toBe('OAuth cancelled');
+    expect(Alert.alert).toHaveBeenCalledWith('Gagal Mengirim', 'Rate limit', expect.any(Array));
+  });
 });

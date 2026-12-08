@@ -1,51 +1,52 @@
-import React, { useEffect } from 'react';
-import { Image, Pressable, StyleSheet } from 'react-native';
+import { useEffect } from 'react';
+import { Image, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import Animated, {
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
+import { supabase } from '@/lib/supabase';
+import { authService } from '@/features/auth/services/authService';
 
-export default function SplashScreen() {
+export default function IndexGateScreen() {
   const router = useRouter();
-  const opacity = useSharedValue(0);
-  const scale = useSharedValue(0.92);
 
   useEffect(() => {
-    opacity.value = withTiming(1, { duration: 800 });
-    scale.value = withSpring(1, { damping: 12, stiffness: 90 });
+    let active = true;
 
-    const timer = setTimeout(() => {
-      router.replace('/(tabs)/home');
-    }, 2000);
+    const resolveInitialRoute = async () => {
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
 
-    return () => clearTimeout(timer);
-  }, [opacity, scale, router]);
+        if (!active) return;
 
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [{ scale: scale.value }],
-  }));
+        if (session?.user?.id) {
+          const shouldOnboard = await authService.needsOnboarding(session.user.id);
+          if (!active) return;
+          router.replace(shouldOnboard ? '/(onboarding)/gender' : '/(tabs)/home');
+          return;
+        }
+      } catch {
+        // Offline or guest fallback
+      }
 
-  const handleSkip = () => {
-    router.replace('/(tabs)/home');
-  };
+      if (active) {
+        router.replace('/(tabs)/home');
+      }
+    };
+
+    resolveInitialRoute();
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   return (
-    <Pressable
-      onPress={handleSkip}
-      style={styles.container}
-      className="flex-1 bg-black items-center justify-center">
-      <Animated.View style={[animatedStyle, styles.center]}>
-        <Image
-          source={require('@/assets/images/gymnix-logo.png')}
-          style={{ width: 234, height: 234 }}
-          resizeMode="contain"
-        />
-      </Animated.View>
-    </Pressable>
+    <View style={styles.container}>
+      <Image
+        source={require('@/assets/images/gymnix-logo.png')}
+        style={styles.logo}
+        resizeMode="contain"
+      />
+    </View>
   );
 }
 
@@ -55,11 +56,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#000000',
     alignItems: 'center',
     justifyContent: 'center',
-    width: '100%',
-    height: '100%',
   },
-  center: {
-    alignItems: 'center',
-    justifyContent: 'center',
+  logo: {
+    width: 180,
+    height: 180,
   },
 });

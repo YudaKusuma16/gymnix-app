@@ -75,4 +75,47 @@ describe('ExerciseCard Component (RNTL)', () => {
     );
     expect(screen.getByText('checkmark')).toBeTruthy();
   });
+
+  it('renders exercise image, handles load/error fallback, and maps equipment icons', async () => {
+    const withImage: ExerciseItem = {
+      ...MOCK_EXERCISE,
+      id: '0099',
+      equipment: 'cable',
+      primary_muscles: [],
+      target: 'triceps',
+      images: ['Cable_Pushdown/0.jpg'],
+    };
+
+    await renderWithProviders(
+      <ExerciseCard exercise={withImage} isWorkoutMode={false} onPress={jest.fn()} />
+    );
+
+    expect(screen.getByText('Triceps')).toBeTruthy();
+    expect(screen.getByText('Cable')).toBeTruthy();
+
+    let imgNode: any = null;
+    const findImage = (n: any) => {
+      if (!n || typeof n !== 'object' || imgNode) return;
+      if (typeof n.props?.onLoad === 'function' && typeof n.props?.onError === 'function') {
+        imgNode = n;
+        return;
+      }
+      if (Array.isArray(n.children)) n.children.forEach(findImage);
+    };
+    findImage(screen.root);
+
+    expect(imgNode).toBeTruthy();
+    await fireEvent(imgNode, 'load');
+    await fireEvent(imgNode, 'error');
+    expect(screen.getByText('git-pull-request-outline')).toBeTruthy();
+
+    await renderWithProviders(
+      <ExerciseCard
+        exercise={{ ...MOCK_EXERCISE, id: '0100', equipment: 'dumbbell', images: [] }}
+        isWorkoutMode={false}
+        onPress={jest.fn()}
+      />
+    );
+    expect(screen.getByText('fitness-outline')).toBeTruthy();
+  });
 });

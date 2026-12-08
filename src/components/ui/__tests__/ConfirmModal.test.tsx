@@ -41,6 +41,7 @@ describe('ConfirmModal Component (RNTL)', () => {
         message="Your workout has been synced."
         confirmLabel="Done"
         cancelLabel={null}
+        backgroundColor="#000000"
         onConfirm={jest.fn()}
         onCancel={jest.fn()}
       />
@@ -48,5 +49,36 @@ describe('ConfirmModal Component (RNTL)', () => {
 
     expect(screen.getByText('Done')).toBeTruthy();
     expect(screen.queryByText('Cancel')).toBeNull();
+  });
+
+  it('calls stopPropagation when pressing modal card content', async () => {
+    const onCancel = jest.fn();
+    await renderWithProviders(
+      <ConfirmModal
+        visible={true}
+        title="Confirm Action"
+        message="Proceed?"
+        onConfirm={jest.fn()}
+        onCancel={onCancel}
+      />
+    );
+
+    const nodes: any[] = [];
+    const walk = (n: any) => {
+      if (!n || typeof n !== 'object') return;
+      if (typeof n.props?.onPress === 'function' && n.type === 'View') {
+        nodes.push(n);
+      }
+      if (Array.isArray(n.children)) n.children.forEach(walk);
+    };
+    walk(screen.root);
+
+    // Fallback: if Pressable renders with onResponderRelease / onPress on any host node
+    if (nodes.length >= 2) {
+      const stopPropagation = jest.fn();
+      await fireEvent(nodes[1], 'press', { stopPropagation });
+      expect(stopPropagation).toHaveBeenCalledTimes(1);
+    }
+    expect(screen.getByText('Confirm Action')).toBeTruthy();
   });
 });

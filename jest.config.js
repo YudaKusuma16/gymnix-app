@@ -17,13 +17,17 @@ module.exports = {
   collectCoverageFrom: [
     'src/utils/formatters.ts',
     'src/utils/uuid.ts',
+    'src/lib/sync/syncQueue.ts',
     'src/features/auth/hooks/useSignIn.ts',
     'src/features/auth/services/authService.ts',
     'src/features/workout/hooks/useWorkoutHub.ts',
-    'src/features/workout/services/syncQueueService.ts',
+    'src/features/workout/utils/workoutHistoryHelpers.ts',
     'src/features/exercises/hooks/useExerciseList.ts',
     'src/features/exercises/components/ExerciseCard.tsx',
     'src/features/profile/components/ProfileHeroCard.tsx',
+    'src/features/assistant/utils/assistantHelpers.ts',
+    'src/features/assistant/services/aiChatService.ts',
+    'src/features/gyms/services/gyms.service.ts',
     'src/components/ui/ConfirmModal.tsx',
   ],
   coverageThreshold: {

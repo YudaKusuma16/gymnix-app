@@ -12,7 +12,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { useEffect, useRef } from 'react';
-import { AppState, AppStateStatus, LogBox, Platform } from 'react-native';
+import { AppState, LogBox, Platform } from 'react-native';
 import * as Linking from 'expo-linking';
 import { authService } from '@/features/auth/services/authService';
 import { workoutService } from '@/features/workout/services/workoutService';
@@ -35,7 +35,7 @@ SplashScreen.preventAutoHideAsync().catch(() => { });
 
 export default function RootLayout() {
   const router = useRouter();
-  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const appStateRef = useRef<string | null | undefined>(AppState.currentState);
 
   const [fontsLoaded, fontError] = useFonts({
     ...Ionicons.font,
@@ -157,20 +157,20 @@ export default function RootLayout() {
         <Stack.Screen name="(onboarding)" options={{ animation: stackAnimation }} />
         <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
         <Stack.Screen
-          name="workout-active"
+          name="(workout)/workout-active"
           options={{
             animation: 'none',
             presentation: 'transparentModal',
             contentStyle: { backgroundColor: 'transparent' },
           }}
         />
-        <Stack.Screen name="gym-detail" options={{ animation: stackAnimation }} />
-        <Stack.Screen name="settings" options={{ animation: stackAnimation }} />
-        <Stack.Screen name="edit-profile" options={{ animation: stackAnimation }} />
-        <Stack.Screen name="exercise-list" options={{ animation: stackAnimation }} />
-        <Stack.Screen name="exercise-detail" options={{ animation: stackAnimation }} />
+        <Stack.Screen name="(gyms)/gym-detail" options={{ animation: stackAnimation }} />
+        <Stack.Screen name="(account)/settings" options={{ animation: stackAnimation }} />
+        <Stack.Screen name="(account)/edit-profile" options={{ animation: stackAnimation }} />
+        <Stack.Screen name="(workout)/exercise-list" options={{ animation: stackAnimation }} />
+        <Stack.Screen name="(workout)/exercise-detail" options={{ animation: stackAnimation }} />
         <Stack.Screen
-          name="add-routine"
+          name="(workout)/add-routine"
           options={{
             animation: 'none',
           }}

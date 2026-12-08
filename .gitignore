@@ -58,6 +58,7 @@ Desktop.ini
 coverage/
 .nyc_output/
 /z-Html
+/docs
 
 example
 
@@ -69,3 +70,8 @@ example
 /.agents
 skills-lock.json
 arsitektur_full_fitness_tracking_expo_supabase.md
+
+# Supabase CLI local state & secrets
+supabase/.temp/
+supabase/.branches/
+supabase/.env*
