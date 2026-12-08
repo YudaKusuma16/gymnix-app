@@ -282,6 +282,24 @@ export const authService = {
   },
 
   /**
+   * Check whether the authenticated user still needs to complete initial onboarding
+   */
+  async needsOnboarding(userId: string): Promise<boolean> {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('gender, fitness_goal, experience_level')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (error || !data) return true;
+      return !data.gender && !data.fitness_goal && !data.experience_level;
+    } catch {
+      return false;
+    }
+  },
+
+  /**
    * Sign out current user
    */
   async signOut() {

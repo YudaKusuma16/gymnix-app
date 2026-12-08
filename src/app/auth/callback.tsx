@@ -11,10 +11,15 @@ export default function AuthCallbackScreen() {
     let isMounted = true;
     let navigated = false;
 
-    const navigateHome = () => {
+    const navigateAuthenticated = async (user: any) => {
       if (!isMounted || navigated) return;
       navigated = true;
-      router.replace('/(tabs)/home');
+      await authService.ensureProfileExists(user);
+      const shouldOnboard = user?.id
+        ? await authService.needsOnboarding(user.id)
+        : false;
+      if (!isMounted) return;
+      router.replace(shouldOnboard ? '/(onboarding)/gender' : '/(tabs)/home');
     };
 
     const navigateSignIn = () => {
@@ -24,20 +29,18 @@ export default function AuthCallbackScreen() {
     };
 
     // Check if session was already established by WebBrowser or URL detection
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
       if (session?.user) {
-        await authService.ensureProfileExists(session.user);
-        navigateHome();
+        navigateAuthenticated(session.user);
       }
     });
 
     // Listen for SIGNED_IN event while PKCE exchange or hash parsing completes
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session?.user) {
-        await authService.ensureProfileExists(session.user);
-        navigateHome();
+        navigateAuthenticated(session.user);
       }
     });
 
@@ -45,7 +48,7 @@ export default function AuthCallbackScreen() {
     const fallbackTimer = setTimeout(() => {
       supabase.auth.getSession().then(({ data: { session } }) => {
         if (session?.user) {
-          navigateHome();
+          navigateAuthenticated(session.user);
         } else {
           navigateSignIn();
         }

@@ -27,9 +27,32 @@ const DEFAULT_SETTINGS: UserSettingsData = {
   distanceUnit: 'KM',
 };
 
+const LAST_SCOPE_KEY = 'gymnix_settings_last_scope_v1';
+let inMemorySettings: UserSettingsData | null = null;
+
 function getSettingsCacheKey(scopeId: string): string {
   const safe = (scopeId || 'guest_local').replace(/[^A-Za-z0-9._-]/g, '_');
   return `gymnix_user_settings_v1_${safe}`;
+}
+
+function readCachedSettingsSync(scopeId?: string): UserSettingsData | null {
+  try {
+    const resolvedScope =
+      scopeId ||
+      (Platform.OS === 'web' && typeof window !== 'undefined'
+        ? localStorage.getItem(LAST_SCOPE_KEY)
+        : SecureStore.getItem(LAST_SCOPE_KEY)) ||
+      'guest_local';
+    const key = getSettingsCacheKey(resolvedScope);
+    const raw =
+      Platform.OS === 'web' && typeof window !== 'undefined'
+        ? localStorage.getItem(key)
+        : SecureStore.getItem(key);
+    if (raw) {
+      return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    }
+  } catch {}
+  return null;
 }
 
 async function readCachedSettings(scopeId: string): Promise<UserSettingsData | null> {
@@ -50,18 +73,34 @@ async function writeCachedSettings(
   scopeId: string,
   settings: UserSettingsData
 ): Promise<void> {
+  inMemorySettings = settings;
   const key = getSettingsCacheKey(scopeId);
   try {
     const raw = JSON.stringify(settings);
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      localStorage.setItem(LAST_SCOPE_KEY, scopeId);
       localStorage.setItem(key, raw);
     } else {
+      await SecureStore.setItemAsync(LAST_SCOPE_KEY, scopeId);
       await SecureStore.setItemAsync(key, raw);
     }
   } catch {}
 }
 
 export const settingsService = {
+  getCachedSettingsSync(): UserSettingsData | null {
+    if (inMemorySettings) return inMemorySettings;
+    const diskCached = readCachedSettingsSync();
+    if (diskCached) {
+      inMemorySettings = diskCached;
+    }
+    return diskCached;
+  },
+
+  clearCachedSettings(): void {
+    inMemorySettings = null;
+  },
+
   async getSettings(): Promise<UserSettingsData> {
     try {
       const {
@@ -70,10 +109,15 @@ export const settingsService = {
       const user = session?.user;
 
       if (!user) {
-        return (await readCachedSettings('guest_local')) || DEFAULT_SETTINGS;
+        const guest = (await readCachedSettings('guest_local')) || DEFAULT_SETTINGS;
+        inMemorySettings = guest;
+        return guest;
       }
 
       const localCached = await readCachedSettings(user.id);
+      if (localCached) {
+        inMemorySettings = localCached;
+      }
 
       const { data, error } = await supabase
         .from('user_settings')
@@ -82,7 +126,9 @@ export const settingsService = {
         .maybeSingle();
 
       if (error || !data) {
-        return localCached || DEFAULT_SETTINGS;
+        const fallback = localCached || DEFAULT_SETTINGS;
+        inMemorySettings = fallback;
+        return fallback;
       }
 
       const resolved: UserSettingsData = {

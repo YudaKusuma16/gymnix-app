@@ -52,6 +52,8 @@ export default function WorkoutActiveScreen() {
     exerciseRestDurations,
     exerciseRestRemaining,
     activeRestExerciseKey,
+    restFinishedNotification,
+    dismissRestNotification,
     setExerciseRestDuration,
     adjustExerciseRest,
     skipExerciseRest,
@@ -373,6 +375,37 @@ export default function WorkoutActiveScreen() {
           transform: [{ translateY }],
         }}>
         <SafeAreaView edges={['top']} className="flex-1 bg-black">
+          {/* Floating Rest Timer Complete Notification Banner */}
+          {restFinishedNotification && (
+            <View
+              style={{
+                position: 'absolute',
+                top: insets.top + 8,
+                left: 16,
+                right: 16,
+                zIndex: 50,
+              }}
+              className="bg-[#141418] border border-[#BE3144]/60 rounded-2xl px-4 py-3 flex-row items-center gap-3 shadow-2xl">
+              <View className="w-9 h-9 rounded-xl bg-[#BE3144]/20 items-center justify-center">
+                <Ionicons name="notifications" size={18} color="#BE3144" />
+              </View>
+              <View className="flex-1">
+                <Text className="text-white text-sm font-extrabold">
+                  Rest Time Complete!
+                </Text>
+                <Text className="text-[#A1A1AA] text-xs mt-0.5" numberOfLines={1}>
+                  Time for your next set • {restFinishedNotification.exerciseName}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={dismissRestNotification}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                activeOpacity={0.7}>
+                <Ionicons name="close" size={18} color="#71717A" />
+              </TouchableOpacity>
+            </View>
+          )}
+
           {/* 1. Header */}
           <View className="flex-row items-center justify-between px-4 py-3 border-b border-[#1F1F1F] bg-black">
             <TouchableOpacity

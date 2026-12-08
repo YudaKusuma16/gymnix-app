@@ -1,13 +1,39 @@
-import { useState } from 'react';
-import { useRouter } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
 import * as Haptics from '@/utils/haptics';
+import {
+  ExerciseHistoryStats,
+  workoutService,
+} from '@/features/workout/services/workoutService';
 import { ExerciseDetailParams } from '../types/exercise.types';
 
 export function useExerciseDetail(params: ExerciseDetailParams) {
   const router = useRouter();
   const [isBookmarked, setIsBookmarked] = useState(false);
+  const [historyStats, setHistoryStats] = useState<ExerciseHistoryStats>({
+    bestE1rmKg: null,
+    heaviestKg: null,
+    workoutsCount: 0,
+    lastDoneLabel: 'Never',
+    sessions: [],
+  });
 
   const title = params.name || 'Exercise Detail';
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      workoutService
+        .getExerciseHistoryStats(params.id, title)
+        .then((stats) => {
+          if (active) setHistoryStats(stats);
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
+    }, [params.id, title])
+  );
   const muscle = params.muscle || 'General';
   const equipment = params.equipment || 'Body Only';
   const description = params.description || '';
@@ -99,6 +125,7 @@ export function useExerciseDetail(params: ExerciseDetailParams) {
     secondaryList,
     imagesList,
     isBookmarked,
+    historyStats,
     toggleBookmark,
     handleLogExercise,
     goBack,

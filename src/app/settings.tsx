@@ -10,6 +10,7 @@ import {
 import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import * as Haptics from '@/utils/haptics';
 import { useSettings } from '@/features/settings/hooks/useSettings';
@@ -19,13 +20,12 @@ export default function SettingsScreen() {
   const {
     profileName,
     profileInitials,
+    profileAvatarUrl,
     homeGymName,
     autoStartTimer,
     setAutoStartTimer,
     hapticCues,
     setHapticCues,
-    shareToFeed,
-    setShareToFeed,
     weightUnit,
     setWeightUnit,
     heightUnit,
@@ -39,10 +39,7 @@ export default function SettingsScreen() {
     goBack,
   } = useSettings();
 
-  const [infoDialog, setInfoDialog] = useState<{
-    title: string;
-    message: string;
-  } | null>(null);
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -69,7 +66,16 @@ export default function SettingsScreen() {
         <View style={styles.profileSnapshotCard}>
           <View style={styles.profileSnapshotLeft}>
             <View style={styles.avatarMini}>
-              <Text style={styles.avatarText}>{profileInitials}</Text>
+              {profileAvatarUrl && failedAvatarUrl !== profileAvatarUrl ? (
+                <Image
+                  source={{ uri: profileAvatarUrl }}
+                  style={styles.avatarImage}
+                  contentFit="cover"
+                  onError={() => setFailedAvatarUrl(profileAvatarUrl)}
+                />
+              ) : (
+                <Text style={styles.avatarText}>{profileInitials}</Text>
+              )}
             </View>
             <View>
               <Text style={styles.userNameLine}>{profileName}</Text>
@@ -113,14 +119,14 @@ export default function SettingsScreen() {
               />
             </View>
 
-            {/* Haptic & Beep Cues */}
-            <View style={styles.settingItemRow}>
+            {/* Notifications */}
+            <View style={[styles.settingItemRow, styles.lastRow]}>
               <View style={styles.settingInfoLeft}>
-                <Ionicons name="volume-high-outline" size={18} color="#A1A1AA" />
+                <Ionicons name="notifications-outline" size={18} color="#A1A1AA" />
                 <View>
-                  <Text style={styles.settingLabel}>Haptic & Beep Cues</Text>
+                  <Text style={styles.settingLabel}>Notifications</Text>
                   <Text style={styles.settingDesc}>
-                    Vibrate on timer completion
+                    Vibrate & notify on timer completion
                   </Text>
                 </View>
               </View>
@@ -129,28 +135,6 @@ export default function SettingsScreen() {
                 onValueChange={(val) => {
                   Haptics.selectionAsync();
                   setHapticCues(val);
-                }}
-                trackColor={{ false: '#27272A', true: '#BE3144' }}
-                thumbColor="#FFFFFF"
-              />
-            </View>
-
-            {/* Share to Public Feed */}
-            <View style={[styles.settingItemRow, styles.lastRow]}>
-              <View style={styles.settingInfoLeft}>
-                <Ionicons name="share-social-outline" size={18} color="#A1A1AA" />
-                <View>
-                  <Text style={styles.settingLabel}>Share to Public Feed</Text>
-                  <Text style={styles.settingDesc}>
-                    Let followers cheer on PRs
-                  </Text>
-                </View>
-              </View>
-              <Switch
-                value={shareToFeed}
-                onValueChange={(val) => {
-                  Haptics.selectionAsync();
-                  setShareToFeed(val);
                 }}
                 trackColor={{ false: '#27272A', true: '#BE3144' }}
                 thumbColor="#FFFFFF"
@@ -303,72 +287,9 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {/* ACCOUNT & SECURITY */}
-        <View style={styles.settingsGroup}>
-          <Text style={styles.groupHeader}>ACCOUNT & SECURITY</Text>
-          <View style={styles.settingsCardBox}>
-            {/* Notifications */}
-            <TouchableOpacity
-              onPress={() => {
-                Haptics.selectionAsync();
-                setInfoDialog({
-                  title: 'Notifications',
-                  message: 'Notification preferences configured.',
-                });
-              }}
-              activeOpacity={0.7}
-              style={styles.settingItemRow}>
-              <View style={styles.settingInfoLeft}>
-                <Ionicons name="notifications-outline" size={18} color="#A1A1AA" />
-                <Text style={styles.settingLabel}>Notifications</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color="#71717A" />
-            </TouchableOpacity>
-
-            {/* Connected Apps */}
-            <TouchableOpacity
-              onPress={() => {
-                Haptics.selectionAsync();
-                setInfoDialog({
-                  title: 'Connected Apps',
-                  message: 'Apple Health, Strava connected.',
-                });
-              }}
-              activeOpacity={0.7}
-              style={styles.settingItemRow}>
-              <View style={styles.settingInfoLeft}>
-                <Ionicons name="link-outline" size={18} color="#A1A1AA" />
-                <Text style={styles.settingLabel}>Connected Apps</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color="#71717A" />
-            </TouchableOpacity>
-
-            {/* Privacy & Security */}
-            <TouchableOpacity
-              onPress={() => {
-                Haptics.selectionAsync();
-                setInfoDialog({
-                  title: 'Privacy & Data',
-                  message:
-                    'Your telemetry and biometric logs are securely encrypted on device.',
-                });
-              }}
-              activeOpacity={0.7}
-              style={[styles.settingItemRow, styles.lastRow]}>
-              <View style={styles.settingInfoLeft}>
-                <Ionicons name="shield-checkmark-outline" size={18} color="#A1A1AA" />
-                <Text style={styles.settingLabel}>Privacy & Security</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color="#71717A" />
-            </TouchableOpacity>
-          </View>
-        </View>
-
         {/* App Version & Sign Out Button */}
         <View style={styles.footerSection}>
-          <Text style={styles.versionText}>
-            Gymnix v1.0.4 (Build 88) • Progressive Overload Engine
-          </Text>
+          <Text style={styles.versionText}>Gymnix v1.0.0</Text>
 
           <TouchableOpacity
             onPress={handleSignOut}
@@ -391,17 +312,6 @@ export default function SettingsScreen() {
         icon="log-out-outline"
         onConfirm={confirmSignOut}
         onCancel={() => setShowSignOutConfirm(false)}
-      />
-
-      <ConfirmModal
-        visible={infoDialog !== null}
-        title={infoDialog?.title || ''}
-        message={infoDialog?.message || ''}
-        confirmLabel="OK"
-        cancelLabel={null}
-        icon="information-circle-outline"
-        onConfirm={() => setInfoDialog(null)}
-        onCancel={() => setInfoDialog(null)}
       />
     </SafeAreaView>
   );
@@ -461,13 +371,17 @@ const styles = StyleSheet.create({
   avatarMini: {
     width: 46,
     height: 46,
-    borderRadius: 14,
-    borderCurve: 'continuous',
+    borderRadius: 23,
     backgroundColor: '#141416',
     borderWidth: 1.5,
     borderColor: '#2E2E36',
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImage: {
+    width: '100%',
+    height: '100%',
   },
   avatarText: {
     fontSize: 16,

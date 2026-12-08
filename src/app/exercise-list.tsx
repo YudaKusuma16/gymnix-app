@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import {
   FlatList,
   Platform,
@@ -9,7 +9,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ActionSheetModal } from '@/components/ui/ActionSheetModal';
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -31,8 +30,6 @@ export default function ExerciseListScreen() {
   const isWorkoutMode = params.mode === 'workout';
   const isRoutineMode = params.mode === 'routine';
   const isSelectionMode = isWorkoutMode || isRoutineMode;
-
-  const [showMoreMenu, setShowMoreMenu] = useState(false);
 
   // ViewModel hook (with safe fallback if Metro lazy bundle is reconnecting)
   const hookState = useExerciseList?.();
@@ -207,17 +204,6 @@ export default function ExerciseListScreen() {
             </TouchableOpacity>
           )}
         </View>
-
-        {/* More Actions (3 dots) */}
-        <TouchableOpacity
-          onPress={() => {
-            Haptics.selectionAsync();
-            setShowMoreMenu(!showMoreMenu);
-          }}
-          activeOpacity={0.7}
-          className="w-8 h-9 items-center justify-center">
-          <Ionicons name="ellipsis-vertical" size={20} color="#FFFFFF" />
-        </TouchableOpacity>
       </View>
 
       {/* 2. Interactive Filter Chips Bar */}
@@ -414,24 +400,6 @@ export default function ExerciseListScreen() {
           </TouchableOpacity>
         </View>
       )}
-      {/* More Actions Slide-Up Modal */}
-      <ActionSheetModal
-        visible={showMoreMenu}
-        title="Exercise Library"
-        onClose={() => setShowMoreMenu(false)}
-        items={[
-          {
-            label: 'Add workout',
-            icon: 'add-circle-outline',
-            onPress: () => router.push('/workout-active'),
-          },
-          {
-            label: 'Saved workout',
-            icon: 'bookmark-outline',
-            onPress: () => router.push('/(tabs)/workout'),
-          },
-        ]}
-      />
     </SafeAreaView>
   );
 }

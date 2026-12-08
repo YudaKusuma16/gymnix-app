@@ -7,14 +7,21 @@ import {
   PlusJakartaSans_800ExtraBold,
 } from '@expo-google-fonts/plus-jakarta-sans';
 import { useFonts } from 'expo-font';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import { useEffect } from 'react';
-import { LogBox, Platform } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { AppState, AppStateStatus, LogBox, Platform } from 'react-native';
 import * as Linking from 'expo-linking';
 import { authService } from '@/features/auth/services/authService';
+import { workoutService } from '@/features/workout/services/workoutService';
+import {
+  dismissActiveWorkoutNotification,
+  ensureWorkoutNotificationPermissions,
+  showActiveWorkoutNotification,
+  subscribeWorkoutNotificationTap,
+} from '@/features/workout/utils/workoutNotifications';
 import '../global.css';
 
 // Force native Android/iOS system window background to pitch black (#000000)
@@ -27,6 +34,9 @@ LogBox.ignoreLogs(['ImageBackground is deprecated and will be removed in a futur
 SplashScreen.preventAutoHideAsync().catch(() => { });
 
 export default function RootLayout() {
+  const router = useRouter();
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+
   const [fontsLoaded, fontError] = useFonts({
     ...Ionicons.font,
     ...MaterialCommunityIcons.font,
@@ -66,6 +76,65 @@ export default function RootLayout() {
 
     return () => sub.remove();
   }, []);
+
+  // Show device notification with active workout info when app goes to background/closed
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    ensureWorkoutNotificationPermissions().catch(() => {});
+
+    let lastNotifiedAt = 0;
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      appStateRef.current = nextState;
+
+      if (nextState === 'background' || nextState === 'inactive') {
+        const now = Date.now();
+        if (now - lastNotifiedAt < 1000) return;
+
+        const active = workoutService.getActiveSession();
+        if (active?.id) {
+          lastNotifiedAt = now;
+          const elapsedSeconds = workoutService.getActiveSessionElapsedSeconds();
+          const exercises = workoutService.getActiveSessionExercises();
+          const savedSets = workoutService.getSessionSets(active.id);
+          const completedSetsCount = savedSets.filter((s) => s.completed).length;
+
+          showActiveWorkoutNotification({
+            title: active.title || 'Workout Session',
+            elapsedSeconds,
+            completedSetsCount,
+            exercisesCount: Math.max(1, exercises.length),
+          }).catch(() => {});
+        }
+      } else if (nextState === 'active') {
+        dismissActiveWorkoutNotification().catch(() => {});
+      }
+    });
+
+    const unsubscribeTap = subscribeWorkoutNotificationTap(() => {
+      const active = workoutService.getActiveSession();
+      if (active?.id) {
+        const savedExercises = workoutService.getActiveSessionExercises();
+        router.push({
+          pathname: '/workout-active',
+          params: {
+            resume: 'true',
+            sessionId: active.id,
+            title: active.title || 'Workout Session',
+            ...(savedExercises.length > 0
+              ? { exercises: JSON.stringify(savedExercises) }
+              : {}),
+          },
+        });
+      }
+    });
+
+    return () => {
+      appStateSub.remove();
+      unsubscribeTap();
+    };
+  }, [router]);
 
   if (!fontsLoaded && !fontError) {
     return null;

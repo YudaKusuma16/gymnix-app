@@ -1,10 +1,16 @@
-import { useEffect, useState, useMemo, useRef } from 'react';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
+import { Vibration } from 'react-native';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from '@/utils/haptics';
 import { generateUuidV4 } from '@/utils/uuid';
 import { NextExerciseItem, SetRecord } from '../types/workout.types';
 import { workoutService } from '../services/workoutService';
 import { exerciseService } from '@/features/exercises/services/exerciseService';
+import { settingsService } from '@/features/settings/services/settingsService';
+import {
+  dismissActiveWorkoutNotification,
+  ensureWorkoutNotificationPermissions,
+} from '../utils/workoutNotifications';
 
 export function useActiveWorkout() {
   const router = useRouter();
@@ -58,6 +64,27 @@ export function useActiveWorkout() {
   const [activeRestExerciseKey, setActiveRestExerciseKey] = useState<
     string | null
   >(null);
+  const [restFinishedNotification, setRestFinishedNotification] = useState<{
+    exerciseName: string;
+    id: number;
+  } | null>(null);
+  const hapticCuesRef = useRef<boolean>(
+    settingsService.getCachedSettingsSync()?.hapticCues ?? true
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      settingsService.getSettings().then((s) => {
+        if (active) {
+          hapticCuesRef.current = s.hapticCues;
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
 
   // Default initial sets generator (1 set initially per exercise)
   const createDefaultSets = (): SetRecord[] => [
@@ -161,6 +188,7 @@ export function useActiveWorkout() {
     let isMounted = true;
 
     if (!sessionId && !isTerminatedRef.current) {
+      ensureWorkoutNotificationPermissions().catch(() => {});
       workoutService.startSession(workoutTitle, parsedExercises).then((id) => {
         if (isMounted && !isTerminatedRef.current) {
           setSessionId(id);
@@ -226,6 +254,8 @@ export function useActiveWorkout() {
   useEffect(() => {
     if (!hasActiveRestCountdown) return;
     const interval = setInterval(() => {
+      const finishedKeys: string[] = [];
+
       setExerciseRestRemaining((prev) => {
         let changed = false;
         const next: Record<string, number> = {};
@@ -234,18 +264,51 @@ export function useActiveWorkout() {
             next[key] = sec - 1;
             changed = true;
           } else if (sec === 1) {
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             next[key] = 0;
             changed = true;
+            finishedKeys.push(key);
           } else {
             next[key] = 0;
           }
         }
         return changed ? next : prev;
       });
+
+      if (finishedKeys.length > 0) {
+        const isHapticEnabled =
+          settingsService.getCachedSettingsSync()?.hapticCues ??
+          hapticCuesRef.current;
+
+        if (isHapticEnabled) {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          Vibration.vibrate([0, 350, 150, 350]);
+          const lastFinishedKey = finishedKeys[finishedKeys.length - 1];
+          const resolvedName =
+            lastFinishedKey === 'primary'
+              ? currentExerciseName
+              : lastFinishedKey;
+          setRestFinishedNotification({
+            exerciseName: resolvedName,
+            id: Date.now(),
+          });
+        }
+      }
     }, 1000);
     return () => clearInterval(interval);
-  }, [hasActiveRestCountdown]);
+  }, [hasActiveRestCountdown, currentExerciseName]);
+
+  // Auto-hide rest completion notification banner after 4s
+  useEffect(() => {
+    if (!restFinishedNotification) return;
+    const timer = setTimeout(() => {
+      setRestFinishedNotification(null);
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [restFinishedNotification]);
+
+  const dismissRestNotification = () => {
+    setRestFinishedNotification(null);
+  };
 
   const toggleSetComplete = (keyOrIndex: string | number, setIndex?: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -523,6 +586,7 @@ export function useActiveWorkout() {
       setIsTimerStarted(false);
       setIsSessionPaused(false);
       setExerciseRestRemaining({});
+      dismissActiveWorkoutNotification().catch(() => {});
       router.replace('/(tabs)/workout');
     };
 
@@ -538,6 +602,7 @@ export function useActiveWorkout() {
       setIsTimerStarted(false);
       setIsSessionPaused(false);
       setExerciseRestRemaining({});
+      dismissActiveWorkoutNotification().catch(() => {});
       router.back();
     };
 
@@ -556,6 +621,8 @@ export function useActiveWorkout() {
       exerciseRestDurations,
       exerciseRestRemaining,
       activeRestExerciseKey,
+      restFinishedNotification,
+      dismissRestNotification,
       setExerciseRestDuration,
       adjustExerciseRest,
       skipExerciseRest,

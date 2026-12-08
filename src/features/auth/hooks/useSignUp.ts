@@ -111,7 +111,10 @@ export function useSignUp() {
       const session = await authService.signInWithGoogle();
       if (session) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        router.replace('/(tabs)/home');
+        const shouldOnboard = session.user?.id
+          ? await authService.needsOnboarding(session.user.id)
+          : true;
+        router.replace(shouldOnboard ? '/(onboarding)/gender' : '/(tabs)/home');
       }
     } catch (err: any) {
       isEmailSubmittingRef.current = false;

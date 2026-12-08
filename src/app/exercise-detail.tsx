@@ -36,8 +36,7 @@ export default function ExerciseDetailScreen() {
     primaryList,
     secondaryList,
     imagesList,
-    isBookmarked,
-    toggleBookmark,
+    historyStats,
     handleLogExercise,
     goBack,
   } = useExerciseDetail(params);
@@ -80,17 +79,6 @@ export default function ExerciseDetailScreen() {
             Exercise Detail
           </Text>
         </View>
-
-        <TouchableOpacity
-          onPress={toggleBookmark}
-          activeOpacity={0.7}
-          className="w-9 h-9 items-center justify-center">
-          <Ionicons
-            name={isBookmarked ? 'bookmark' : 'bookmark-outline'}
-            size={22}
-            color={isBookmarked ? '#BE3144' : '#71717A'}
-          />
-        </TouchableOpacity>
       </View>
 
       {/* 2. Scrollable Body Content */}
@@ -173,7 +161,7 @@ export default function ExerciseDetailScreen() {
                   Best e1RM
                 </Text>
                 <Text className="text-white text-[15px] font-bold mt-0.5">
-                  -
+                  {historyStats.bestE1rmKg ? `${historyStats.bestE1rmKg} kg` : '-'}
                 </Text>
               </View>
             </View>
@@ -188,7 +176,7 @@ export default function ExerciseDetailScreen() {
                   Heaviest
                 </Text>
                 <Text className="text-white text-[15px] font-bold mt-0.5">
-                  -
+                  {historyStats.heaviestKg ? `${historyStats.heaviestKg} kg` : '-'}
                 </Text>
               </View>
             </View>
@@ -206,7 +194,7 @@ export default function ExerciseDetailScreen() {
                   Workouts
                 </Text>
                 <Text className="text-white text-[15px] font-bold mt-0.5">
-                  0
+                  {historyStats.workoutsCount}
                 </Text>
               </View>
             </View>
@@ -221,7 +209,7 @@ export default function ExerciseDetailScreen() {
                   Last done
                 </Text>
                 <Text className="text-white text-[15px] font-bold mt-0.5">
-                  Never
+                  {historyStats.lastDoneLabel}
                 </Text>
               </View>
             </View>
@@ -311,41 +299,123 @@ export default function ExerciseDetailScreen() {
                   Personal records
                 </Text>
               </View>
-              <Text className="text-[#8E95A5] text-[12.5px] mt-2 leading-relaxed">
-                No records yet. Log this exercise to see them.
-              </Text>
+              {historyStats.heaviestKg || historyStats.bestE1rmKg ? (
+                <View className="flex-row items-center gap-4 mt-3">
+                  <View className="flex-1 bg-[#0E0E12] border border-[#1E1E24] rounded-xl p-3">
+                    <Text className="text-[#8E95A5] text-[11px] font-semibold">
+                      Heaviest Weight
+                    </Text>
+                    <Text className="text-white text-base font-extrabold mt-0.5">
+                      {historyStats.heaviestKg ? `${historyStats.heaviestKg} kg` : '-'}
+                    </Text>
+                  </View>
+                  <View className="flex-1 bg-[#0E0E12] border border-[#1E1E24] rounded-xl p-3">
+                    <Text className="text-[#8E95A5] text-[11px] font-semibold">
+                      Best Est. 1RM
+                    </Text>
+                    <Text className="text-white text-base font-extrabold mt-0.5">
+                      {historyStats.bestE1rmKg ? `${historyStats.bestE1rmKg} kg` : '-'}
+                    </Text>
+                  </View>
+                </View>
+              ) : (
+                <Text className="text-[#8E95A5] text-[12.5px] mt-2 leading-relaxed">
+                  No records yet. Log this exercise to see them.
+                </Text>
+              )}
             </View>
 
             {/* Card 3: Estimated 1RM over time */}
             <View
               className="bg-black border border-[#222226] rounded-2xl p-4 mb-4"
               style={styles.cardBorder}>
-              <Text className="text-white text-sm font-bold mb-8">
+              <Text className="text-white text-sm font-bold mb-3">
                 Estimated 1RM over time (kg, Epley)
               </Text>
-              <View className="py-6 items-center justify-center">
-                <Text className="text-[#8E95A5] text-xs text-center leading-relaxed">
-                  The line starts after your first workout with this.
-                </Text>
-              </View>
+              {historyStats.sessions.length > 0 ? (
+                <View className="gap-2.5">
+                  {historyStats.sessions.slice(0, 6).map((sess) => (
+                    <View
+                      key={sess.sessionId}
+                      className="flex-row items-center justify-between py-1.5 border-b border-[#18181D]">
+                      <Text className="text-[#A1A1AA] text-xs font-medium">
+                        {sess.dateLabel}
+                      </Text>
+                      <Text className="text-white text-sm font-extrabold font-mono">
+                        {sess.bestE1rm > 0 ? `${sess.bestE1rm} kg` : '-'}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <View className="py-6 items-center justify-center">
+                  <Text className="text-[#8E95A5] text-xs text-center leading-relaxed">
+                    The line starts after your first workout with this.
+                  </Text>
+                </View>
+              )}
             </View>
           </View>
         )}
 
         {activeTab === 'History' && (
-          <View
-            className="bg-black border border-[#222226] rounded-2xl p-7 items-center justify-center mb-4 min-h-[190px]"
-            style={styles.cardBorder}>
-            <View className="w-12 h-12 rounded-2xl bg-black items-center justify-center border border-[#282830] mb-3">
-              <Ionicons name="calendar-outline" size={24} color="#BE3144" />
+          historyStats.sessions.length === 0 ? (
+            <View
+              className="bg-black border border-[#222226] rounded-2xl p-7 items-center justify-center mb-4 min-h-[190px]"
+              style={styles.cardBorder}>
+              <View className="w-12 h-12 rounded-2xl bg-black items-center justify-center border border-[#282830] mb-3">
+                <Ionicons name="calendar-outline" size={24} color="#BE3144" />
+              </View>
+              <Text className="text-white text-sm font-bold text-center">
+                No Workout History Yet
+              </Text>
+              <Text className="text-[#8E95A5] text-xs text-center mt-1 leading-relaxed max-w-[260px]">
+                Workouts you complete with this exercise will appear here with your sets, reps, and weights.
+              </Text>
             </View>
-            <Text className="text-white text-sm font-bold text-center">
-              No Workout History Yet
-            </Text>
-            <Text className="text-[#8E95A5] text-xs text-center mt-1 leading-relaxed max-w-[260px]">
-              Workouts you complete with this exercise will appear here with your sets, reps, and weights.
-            </Text>
-          </View>
+          ) : (
+            <View className="gap-3 mb-4">
+              {historyStats.sessions.map((sess) => (
+                <View
+                  key={sess.sessionId}
+                  className="bg-[#0A0A0D] border border-[#222226] rounded-2xl p-4"
+                  style={styles.cardBorder}>
+                  <View className="flex-row items-center justify-between mb-3">
+                    <Text className="text-white text-sm font-bold flex-1 pr-2" numberOfLines={1}>
+                      {sess.sessionTitle}
+                    </Text>
+                    <Text className="text-[#8E95A5] text-xs font-medium">
+                      {sess.dateLabel}
+                    </Text>
+                  </View>
+
+                  <View className="flex-row items-center pb-1.5 border-b border-[#1D1D24] mb-1">
+                    <Text className="w-10 text-[#71717A] text-[10px] font-extrabold">SET</Text>
+                    <Text className="flex-1 text-[#71717A] text-[10px] font-extrabold">WEIGHT</Text>
+                    <Text className="flex-1 text-[#71717A] text-[10px] font-extrabold">REPS</Text>
+                    <Text className="w-16 text-right text-[#71717A] text-[10px] font-extrabold">e1RM</Text>
+                  </View>
+
+                  {sess.sets.map((s) => (
+                    <View key={s.setNumber} className="flex-row items-center py-1.5">
+                      <Text className="w-10 text-[#A1A1AA] text-xs font-bold">
+                        {s.setNumber}
+                      </Text>
+                      <Text className="flex-1 text-white text-xs font-bold">
+                        {s.weightKg} kg
+                      </Text>
+                      <Text className="flex-1 text-white text-xs font-bold">
+                        {s.reps} reps
+                      </Text>
+                      <Text className="w-16 text-right text-[#BE3144] text-xs font-extrabold">
+                        {s.e1rm > 0 ? `${s.e1rm} kg` : '-'}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ))}
+            </View>
+          )
         )}
 
         {activeTab === 'How to' && (

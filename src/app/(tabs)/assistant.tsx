@@ -5,6 +5,7 @@ import * as Haptics from '@/utils/haptics';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -514,6 +515,29 @@ export default function AssistantScreen() {
     },
   ];
 
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, () => {
+      setIsKeyboardVisible(true);
+      setTimeout(() => {
+        scrollViewRef.current?.scrollToEnd({ animated: true });
+      }, 60);
+    });
+
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setIsKeyboardVisible(false);
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
   const handleResetChat = () => {
     Haptics.selectionAsync();
     abortControllerRef.current?.abort();
@@ -784,7 +808,7 @@ export default function AssistantScreen() {
       </View>
 
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={0}
         style={styles.flexOne}>
         <ScrollView
@@ -793,7 +817,7 @@ export default function AssistantScreen() {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: tabHeight + 124 },
+            { paddingBottom: isKeyboardVisible ? 16 : 24 },
           ]}
           style={styles.flexOne}>
           {messages.map((item, idx) => {
@@ -872,7 +896,11 @@ export default function AssistantScreen() {
         </ScrollView>
 
         {/* Bottom Dock: Quick Prompt Chips + Input Composer */}
-        <View style={[styles.composerDock, { bottom: tabHeight }]}>
+        <View
+          style={[
+            styles.composerDock,
+            { marginBottom: isKeyboardVisible ? 0 : tabHeight },
+          ]}>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -1160,9 +1188,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   composerDock: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
     backgroundColor: 'rgba(0, 0, 0, 0.96)',
     borderTopWidth: 1,
     borderTopColor: '#18181A',

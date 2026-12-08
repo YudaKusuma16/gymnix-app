@@ -134,22 +134,14 @@ export default function TrainingExperienceScreen() {
                   </View>
 
                   <View style={styles.optionTextCol}>
-                    <View style={styles.titleBadgeRow}>
-                      <Text style={styles.optionTitle}>{item.title}</Text>
-                      <View
-                        style={[
-                          styles.freqPill,
-                          isSelected ? styles.freqPillSelected : null,
-                        ]}>
-                        <Text
-                          style={[
-                            styles.freqPillText,
-                            isSelected ? styles.freqPillTextSelected : null,
-                          ]}>
-                          {item.frequency}
-                        </Text>
-                      </View>
-                    </View>
+                    <Text style={styles.optionTitle}>{item.title}</Text>
+                    <Text
+                      style={[
+                        styles.freqText,
+                        isSelected ? styles.freqTextSelected : null,
+                      ]}>
+                      {item.frequency}
+                    </Text>
                     <Text style={styles.optionSubtitle}>{item.description}</Text>
                   </View>
 
@@ -255,37 +247,20 @@ const styles = StyleSheet.create({
   optionTextCol: {
     flex: 1,
   },
-  titleBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
   optionTitle: {
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '800',
     letterSpacing: -0.2,
   },
-  freqPill: {
-    backgroundColor: '#141418',
-    borderWidth: 1,
-    borderColor: '#24242C',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  freqPillSelected: {
-    backgroundColor: 'rgba(190, 49, 68, 0.16)',
-    borderColor: 'rgba(190, 49, 68, 0.38)',
-  },
-  freqPillText: {
+  freqText: {
     color: '#A1A1AA',
-    fontSize: 10,
+    fontSize: 11.5,
     fontWeight: '700',
+    marginTop: 2,
   },
-  freqPillTextSelected: {
-    color: '#F4F4F5',
+  freqTextSelected: {
+    color: '#E63950',
   },
   optionSubtitle: {
     color: '#71717A',

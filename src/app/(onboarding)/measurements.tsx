@@ -133,9 +133,6 @@ export default function MeasurementsScreen() {
 
                   <View style={styles.cardTopRow}>
                     <View style={styles.cardLabelRow}>
-                      <View style={styles.smallIconBadge}>
-                        <Ionicons name="resize-outline" size={14} color="#BE3144" />
-                      </View>
                       <Text style={styles.cardLabel}>HEIGHT</Text>
                     </View>
 
@@ -200,10 +197,7 @@ export default function MeasurementsScreen() {
 
                   <View style={styles.cardTopRow}>
                     <View style={styles.cardLabelRow}>
-                      <View style={styles.smallIconBadge}>
-                        <Ionicons name="scale-outline" size={14} color="#BE3144" />
-                      </View>
-                      <Text style={styles.cardLabel}>CURRENT WEIGHT</Text>
+                      <Text style={styles.cardLabel}>WEIGHT</Text>
                     </View>
 
                     <View style={styles.unitSwitch}>
@@ -331,17 +325,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  smallIconBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
-    borderCurve: 'continuous',
-    backgroundColor: 'rgba(190, 49, 68, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(190, 49, 68, 0.28)',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   cardLabel: {
     color: '#A1A1AA',

@@ -6,7 +6,8 @@ export default function OnboardingLayout() {
       screenOptions={{
         headerShown: false,
         contentStyle: { backgroundColor: '#000000' },
-        animation: 'slide_from_right',
+        animation: 'ios_from_right',
+        freezeOnBlur: false,
       }}>
       <Stack.Screen name="gender" />
       <Stack.Screen name="measurements" />

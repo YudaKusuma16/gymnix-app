@@ -111,6 +111,60 @@ async function maybeSyncPersonalRecord(
   }
 }
 
+async function syncSessionLogsAndSetsToSupabase(
+  db: ReturnType<typeof getDatabase>,
+  sessionId: string,
+  userId: string
+): Promise<void> {
+  if (!db || userId === GUEST_USER_ID) return;
+  try {
+    const localSets = db.getAllSync<any>(
+      `SELECT * FROM local_workout_sets WHERE id LIKE ? OR workout_log_id LIKE ? ORDER BY set_number ASC`,
+      [`${sessionId}%`, `${sessionId}%`]
+    );
+    if (localSets.length === 0) return;
+
+    const logMap = new Map<
+      string,
+      { id: string; session_id: string; exercise_id: string; order_index: number; notes: string }
+    >();
+    let orderIdx = 0;
+    for (const s of localSets) {
+      const rawLogId = String(s.workout_log_id || `${sessionId}_log_primary`);
+      if (!logMap.has(rawLogId)) {
+        const parts = rawLogId.split('_log_');
+        const exName = parts[1] || 'primary';
+        logMap.set(rawLogId, {
+          id: toDeterministicUuid(rawLogId),
+          session_id: toDeterministicUuid(sessionId),
+          exercise_id: resolveExerciseIdForCloud(exName),
+          order_index: orderIdx++,
+          notes: exName,
+        });
+      }
+    }
+
+    const logsPayload = Array.from(logMap.values());
+    const { error: logErr } = await supabase.from('workout_logs').upsert(logsPayload);
+    if (!logErr) {
+      const setsPayload = localSets.map((s: any) => ({
+        id: toDeterministicUuid(String(s.id)),
+        workout_log_id: toDeterministicUuid(
+          String(s.workout_log_id || `${sessionId}_log_primary`)
+        ),
+        set_number: Number(s.set_number) || 1,
+        weight_kg: Number(s.weight_kg) || 0,
+        reps: Number(s.reps) || 0,
+        completed: Boolean(s.completed),
+        updated_at: s.updated_at || new Date().toISOString(),
+      }));
+      await supabase.from('workout_sets').upsert(setsPayload);
+    }
+  } catch {
+    // non-fatal offline fallback
+  }
+}
+
 function getCustomSplitsCacheKey(userId: string): string {
   const safeId = (userId || GUEST_USER_ID).replace(/[^A-Za-z0-9._-]/g, '_');
   return `gymnix_custom_splits_v2_${safeId}`;
@@ -192,44 +246,7 @@ async function backfillUnsyncedSessionsToSupabase(userId: string): Promise<void>
     // Backfill associated workout_logs & workout_sets for each synced session
     for (const row of unsyncedRows) {
       try {
-        const localSets = db.getAllSync<any>(
-          `SELECT * FROM local_workout_sets WHERE id LIKE ? OR workout_log_id LIKE ? ORDER BY set_number ASC`,
-          [`${row.id}%`, `${row.id}%`]
-        );
-
-        if (localSets.length > 0) {
-          const logMap = new Map<string, { id: string; session_id: string; exercise_id: string; order_index: number; notes: string }>();
-          let orderIdx = 0;
-          for (const s of localSets) {
-            const rawLogId = String(s.workout_log_id || `${row.id}_log_primary`);
-            if (!logMap.has(rawLogId)) {
-              const parts = rawLogId.split('_log_');
-              const exName = parts[1] || 'primary';
-              logMap.set(rawLogId, {
-                id: toDeterministicUuid(rawLogId),
-                session_id: toDeterministicUuid(row.id),
-                exercise_id: resolveExerciseIdForCloud(exName),
-                order_index: orderIdx++,
-                notes: exName,
-              });
-            }
-          }
-
-          const logsPayload = Array.from(logMap.values());
-          const { error: logErr } = await supabase.from('workout_logs').upsert(logsPayload);
-          if (!logErr) {
-            const setsPayload = localSets.map((s: any) => ({
-              id: toDeterministicUuid(String(s.id)),
-              workout_log_id: toDeterministicUuid(String(s.workout_log_id || `${row.id}_log_primary`)),
-              set_number: Number(s.set_number) || 1,
-              weight_kg: Number(s.weight_kg) || 0,
-              reps: Number(s.reps) || 0,
-              completed: Boolean(s.completed),
-              updated_at: s.updated_at || new Date().toISOString(),
-            }));
-            await supabase.from('workout_sets').upsert(setsPayload);
-          }
-        }
+        await syncSessionLogsAndSetsToSupabase(db, row.id, userId);
 
         db.runSync(
           `UPDATE local_workout_sessions SET sync_status = 'synced' WHERE id = ?`,
@@ -351,6 +368,48 @@ async function resolveActiveUserId(): Promise<string> {
   } catch {
     return currentUserId || GUEST_USER_ID;
   }
+}
+
+export interface ExerciseHistorySet {
+  setNumber: number;
+  weightKg: number;
+  reps: number;
+  completed: boolean;
+  e1rm: number;
+}
+
+export interface ExerciseHistorySession {
+  sessionId: string;
+  sessionTitle: string;
+  dateIso: string;
+  dateLabel: string;
+  bestE1rm: number;
+  sets: ExerciseHistorySet[];
+}
+
+export interface ExerciseHistoryStats {
+  bestE1rmKg: number | null;
+  heaviestKg: number | null;
+  workoutsCount: number;
+  lastDoneLabel: string;
+  sessions: ExerciseHistorySession[];
+}
+
+function calculateEpleyE1rm(weightKg: number, reps: number): number {
+  if (weightKg <= 0 || reps <= 0) return 0;
+  if (reps === 1) return Math.round(weightKg * 10) / 10;
+  return Math.round(weightKg * (1 + reps / 30));
+}
+
+function formatShortMonthDateYear(input?: string): string {
+  if (!input) return 'Never';
+  const d = new Date(input);
+  if (Number.isNaN(d.getTime())) return 'Never';
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  return `${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 }
 
 export const workoutService = {
@@ -763,6 +822,7 @@ export const workoutService = {
           .from('workout_sessions')
           .upsert(payload);
         if (!error && db) {
+          await syncSessionLogsAndSetsToSupabase(db, sessionId, userId);
           db.runSync(
             `UPDATE local_workout_sessions SET sync_status = 'synced' WHERE id = ?`,
             [sessionId]
@@ -1247,6 +1307,195 @@ export const workoutService = {
         // ignore offline error
       }
     }
+  },
+
+  /**
+   * Compute per-exercise history stats (Best e1RM, Heaviest, Workouts, Last done)
+   * merged from local SQLite and Supabase workout_logs/workout_sets.
+   */
+  async getExerciseHistoryStats(
+    exerciseId: string | undefined,
+    exerciseName: string
+  ): Promise<ExerciseHistoryStats> {
+    const empty: ExerciseHistoryStats = {
+      bestE1rmKg: null,
+      heaviestKg: null,
+      workoutsCount: 0,
+      lastDoneLabel: 'Never',
+      sessions: [],
+    };
+
+    const normalizedName = exerciseName.trim().toLowerCase();
+    if (!normalizedName) return empty;
+
+    const userId = await resolveActiveUserId();
+    const db = getDatabase();
+    const routines = await readLocalCustomSplits(userId);
+
+    const sessionMap = new Map<
+      string,
+      {
+        sessionId: string;
+        sessionTitle: string;
+        dateIso: string;
+        sets: ExerciseHistorySet[];
+      }
+    >();
+
+    // 1. Read from local SQLite
+    if (db) {
+      try {
+        const localSessions = db.getAllSync<any>(
+          `SELECT id, title, started_at, completed_at FROM local_workout_sessions
+           WHERE status = 'completed' AND user_id = ?
+           ORDER BY COALESCE(completed_at, started_at) DESC`,
+          [userId]
+        );
+
+        for (const sess of localSessions) {
+          const localSets = db.getAllSync<any>(
+            `SELECT * FROM local_workout_sets
+             WHERE id LIKE ? OR workout_log_id LIKE ?
+             ORDER BY set_number ASC`,
+            [`${sess.id}%`, `${sess.id}%`]
+          );
+
+          const matchingRoutine = routines.find(
+            (r) => r.title.trim().toLowerCase() === String(sess.title || '').trim().toLowerCase()
+          );
+          const primaryFallback =
+            matchingRoutine?.defaultExercises?.[0]?.trim().toLowerCase() ||
+            (String(sess.title || '')
+              .toLowerCase()
+              .replace(/\s+session$/, '')
+              .trim());
+
+          const matchedSets: ExerciseHistorySet[] = [];
+          for (const s of localSets) {
+            const parts = String(s.workout_log_id || '').split('_log_');
+            const rawKey = (parts[1] || 'primary').trim().toLowerCase();
+            const resolvedExName = rawKey === 'primary' ? primaryFallback : rawKey;
+
+            if (resolvedExName !== normalizedName) continue;
+
+            const weightKg = Number(s.weight_kg) || 0;
+            const reps = Number(s.reps) || 0;
+            const completed = Boolean(s.completed);
+            if (!completed && weightKg <= 0 && reps <= 0) continue;
+
+            matchedSets.push({
+              setNumber: Number(s.set_number) || matchedSets.length + 1,
+              weightKg,
+              reps,
+              completed,
+              e1rm: completed ? calculateEpleyE1rm(weightKg, reps) : 0,
+            });
+          }
+
+          if (matchedSets.length > 0) {
+            const canonicalKey = toDeterministicUuid(String(sess.id));
+            sessionMap.set(canonicalKey, {
+              sessionId: String(sess.id),
+              sessionTitle: sess.title || 'Workout Session',
+              dateIso: sess.completed_at || sess.started_at || new Date().toISOString(),
+              sets: matchedSets.sort((a, b) => a.setNumber - b.setNumber),
+            });
+          }
+        }
+      } catch (err) {
+        console.warn('[WorkoutService] Local exercise history read failed:', err);
+      }
+    }
+
+    // 2. Merge from Supabase workout_logs + workout_sets when authenticated
+    if (userId !== GUEST_USER_ID) {
+      try {
+        const cloudExId = exerciseId || resolveExerciseIdForCloud(exerciseName);
+        const { data: logsData } = await supabase
+          .from('workout_logs')
+          .select(
+            `id, session_id, exercise_id, notes,
+             workout_sessions!inner(id, user_id, title, status, started_at, completed_at),
+             workout_sets(id, set_number, weight_kg, reps, completed)`
+          )
+          .eq('workout_sessions.user_id', userId)
+          .eq('workout_sessions.status', 'completed')
+          .or(`exercise_id.eq.${cloudExId},notes.ilike.${exerciseName.trim()}`);
+
+        if (Array.isArray(logsData)) {
+          for (const log of logsData as any[]) {
+            const sess = log.workout_sessions;
+            if (!sess?.id) continue;
+            const canonicalKey = toDeterministicUuid(String(sess.id));
+            if (sessionMap.has(canonicalKey)) continue;
+
+            const rawSets = Array.isArray(log.workout_sets) ? log.workout_sets : [];
+            const mappedSets: ExerciseHistorySet[] = rawSets
+              .map((s: any) => {
+                const weightKg = Number(s.weight_kg) || 0;
+                const reps = Number(s.reps) || 0;
+                const completed = Boolean(s.completed);
+                return {
+                  setNumber: Number(s.set_number) || 1,
+                  weightKg,
+                  reps,
+                  completed,
+                  e1rm: completed ? calculateEpleyE1rm(weightKg, reps) : 0,
+                };
+              })
+              .filter((s: ExerciseHistorySet) => s.completed || s.weightKg > 0 || s.reps > 0)
+              .sort((a: ExerciseHistorySet, b: ExerciseHistorySet) => a.setNumber - b.setNumber);
+
+            if (mappedSets.length > 0) {
+              sessionMap.set(canonicalKey, {
+                sessionId: String(sess.id),
+                sessionTitle: sess.title || 'Workout Session',
+                dateIso: sess.completed_at || sess.started_at || new Date().toISOString(),
+                sets: mappedSets,
+              });
+            }
+          }
+        }
+      } catch {
+        // non-fatal offline fallback
+      }
+    }
+
+    const sessions: ExerciseHistorySession[] = Array.from(sessionMap.values())
+      .sort((a, b) => new Date(b.dateIso).getTime() - new Date(a.dateIso).getTime())
+      .map((s) => ({
+        sessionId: s.sessionId,
+        sessionTitle: s.sessionTitle,
+        dateIso: s.dateIso,
+        dateLabel: formatShortMonthDateYear(s.dateIso),
+        bestE1rm: s.sets.reduce((max, st) => Math.max(max, st.e1rm), 0),
+        sets: s.sets,
+      }));
+
+    if (sessions.length === 0) return empty;
+
+    let bestE1rmKg: number | null = null;
+    let heaviestKg: number | null = null;
+
+    for (const sess of sessions) {
+      for (const st of sess.sets) {
+        if (!st.completed) continue;
+        if (st.weightKg > 0 && (heaviestKg === null || st.weightKg > heaviestKg)) {
+          heaviestKg = st.weightKg;
+        }
+        if (st.e1rm > 0 && (bestE1rmKg === null || st.e1rm > bestE1rmKg)) {
+          bestE1rmKg = st.e1rm;
+        }
+      }
+    }
+
+    return {
+      bestE1rmKg,
+      heaviestKg,
+      workoutsCount: sessions.length,
+      lastDoneLabel: sessions[0].dateLabel,
+      sessions,
+    };
   },
 };
 
