@@ -1,6 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useRouter } from 'expo-router';
 import { GRADIENTS } from '@/constants/gradients';
+import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import * as Haptics from '@/utils/haptics';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -22,11 +24,21 @@ import { exerciseService } from '@/features/exercises/services/exerciseService';
 import { supabase } from '@/lib/supabase';
 import type { ExerciseItem } from '@/features/exercises/types/exercise.types';
 
+interface SuggestedRoutine {
+  title: string;
+  subtitle: string;
+  tag: string;
+  estMinutes: string;
+  exercises: string[];
+}
+
 interface Message {
   id: string;
   sender: 'ai' | 'user';
   text: string;
   recommendation?: string;
+  suggestedRoutine?: SuggestedRoutine;
+  savedRoutine?: boolean;
   timestamp: string;
   isError?: boolean;
 }
@@ -114,6 +126,117 @@ let cachedExercisesMemory: ExerciseItem[] = [];
 let cachedBaseContextMemory = '';
 let cachedContextUserId = '';
 let lastContextFetchTime = 0;
+
+function extractSuggestedRoutine(
+  aiText: string,
+  userQuery: string
+): SuggestedRoutine | undefined {
+  const lines = aiText.split('\n');
+  const extracted: string[] = [];
+  let catalogMatchCount = 0;
+  let setRepLineCount = 0;
+  let foodItemCount = 0;
+
+  const foodWordRegex =
+    /\b(nasi|ayam|daging|sapi|ikan|telur|tahu|tempe|susu|whey|oat|oatmeal|pisang|alpukat|kentang|ubi|roti|buah|sayur|minyak|kacang|makan|sarapan|cemilan|snack|lunch|dinner|breakfast|gram|kalori|kcal|karbo|karbohidrat|lemak)\b/i;
+
+  for (const line of lines) {
+    const match = line.match(/^\s*\d+[.)]\s+(.+)$/);
+    if (!match) continue;
+    const rawContent = match[1].trim();
+    if (/\b\d+\s*set\b|\bx\s*\d+\s*rep/i.test(rawContent)) {
+      setRepLineCount += 1;
+    }
+
+    // Extract item name before separator ("—", "–", " - ", "(", ":")
+    const cleanName = rawContent
+      .split(/\s*[—–]\s*|\s+-\s+|\s*\(|\s*:/)[0]
+      .replace(/[*_`"]/g, '')
+      .trim();
+
+    if (cleanName.length >= 2 && cleanName.length <= 60) {
+      const isFoodLine = foodWordRegex.test(rawContent);
+      if (isFoodLine) {
+        foodItemCount += 1;
+      }
+      // Match canonical catalog casing if found
+      const catalogMatch = cachedExercisesMemory.find(
+        (ex) => ex.name.toLowerCase() === cleanName.toLowerCase()
+      );
+      if (catalogMatch) {
+        catalogMatchCount += 1;
+      }
+      // For meal/nutrition lines, preserve the full readable food description as a note
+      const mealNoteText = rawContent.replace(/[*_`"]/g, '').trim();
+      const finalName = catalogMatch
+        ? catalogMatch.name
+        : isFoodLine
+        ? mealNoteText.slice(0, 120)
+        : cleanName;
+      if (!extracted.includes(finalName)) {
+        extracted.push(finalName);
+      }
+    }
+  }
+
+  if (extracted.length === 0) return undefined;
+
+  const q = `${userQuery} ${aiText}`.toLowerCase();
+  const isNutritionPlan =
+    foodItemCount > 0 && catalogMatchCount === 0 && setRepLineCount === 0;
+
+  if (isNutritionPlan) {
+    let title = 'AI Nutrition Plan';
+    if (/\b(naik|naikin|bulk|bulking|massa|surplus|berat\s*badan)\b/i.test(q)) {
+      title = 'AI Bulking Meal Plan';
+    } else if (/\b(turun|cut|cutting|defisit|diet|lemak)\b/i.test(q)) {
+      title = 'AI Cutting Meal Plan';
+    }
+    return {
+      title,
+      subtitle: `${extracted.length} meal items recommended by AI Coach`,
+      tag: 'NUTRITION',
+      estMinutes: 'Meal Plan',
+      exercises: extracted.slice(0, 8),
+    };
+  }
+
+  if (catalogMatchCount === 0 && setRepLineCount === 0) return undefined;
+  let title = 'AI Coach Workout';
+  let tag = 'CUSTOM';
+
+  if (/\b(chest|bench\s*press|push\s*day|upper\s*push)\b/i.test(q)) {
+    title = 'AI Chest & Push';
+    tag = 'UPPER PUSH';
+  } else if (/\b(back|punggung|pull\s*day|lat\s*pulldown|barbell\s*row)\b/i.test(q)) {
+    title = 'AI Back & Pull';
+    tag = 'UPPER PULL';
+  } else if (/\b(leg|kaki|quad|hamstring|glute|squat)\b/i.test(q)) {
+    title = 'AI Lower Body';
+    tag = 'LOWER';
+  } else if (/\b(abs|core|perut|plank)\b/i.test(q)) {
+    title = 'AI Core & Abs';
+    tag = 'CORE';
+  } else if (/\b(shoulder|bahu|delts|arm|bicep|tricep|lengan)\b/i.test(q)) {
+    title = 'AI Upper Arms & Delts';
+    tag = 'UPPER';
+  } else if (/\b(otot|muscle|hypertrophy|massa|naikin|bulk)\b/i.test(q)) {
+    title = 'AI Muscle Hypertrophy';
+    tag = 'HYPERTROPHY';
+  } else if (/\b(strength|kuat|power|1rm)\b/i.test(q)) {
+    title = 'AI Strength Program';
+    tag = 'STRENGTH';
+  }
+
+  const estMins = Math.min(75, Math.max(25, extracted.length * 10));
+  return {
+    title,
+    subtitle: `${extracted.length} exercises recommended by AI Coach`,
+    tag,
+    estMinutes: `${estMins} min`,
+    exercises: extracted.slice(0, 8),
+  };
+}
 
 async function buildDatabaseContext(userQuery: string): Promise<string> {
   const now = Date.now();
@@ -393,6 +516,7 @@ const DEFAULT_GREETING: Message = {
 };
 
 export default function AssistantScreen() {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -402,6 +526,11 @@ export default function AssistantScreen() {
 
   const [inputText, setInputText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [savingMsgId, setSavingMsgId] = useState<string | null>(null);
+  const [savedModalInfo, setSavedModalInfo] = useState<{
+    title: string;
+    count: number;
+  } | null>(null);
 
   const tabHeight = 54 + (insets.bottom > 0 ? insets.bottom : 6);
 
@@ -521,8 +650,10 @@ export default function AssistantScreen() {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
 
-    const showSub = Keyboard.addListener(showEvent, () => {
-      setIsKeyboardVisible(true);
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      // Only collapse tabHeight margin when a real soft keyboard taller than the tab bar opens
+      const kbHeight = e?.endCoordinates?.height ?? 0;
+      setIsKeyboardVisible(kbHeight > tabHeight);
       setTimeout(() => {
         scrollViewRef.current?.scrollToEnd({ animated: true });
       }, 60);
@@ -536,7 +667,50 @@ export default function AssistantScreen() {
       showSub.remove();
       hideSub.remove();
     };
-  }, []);
+  }, [tabHeight]);
+
+  const handleAddRoutineFromAi = async (
+    msgId: string,
+    routine: SuggestedRoutine
+  ) => {
+    if (savingMsgId === msgId) return;
+    setSavingMsgId(msgId);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+
+    try {
+      await workoutService.createCustomSplit({
+        title: routine.title,
+        subtitle: routine.subtitle,
+        tag: routine.tag,
+        estMinutes: routine.estMinutes,
+        defaultExercises: routine.exercises,
+      });
+
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, savedRoutine: true } : m))
+      );
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setSavedModalInfo({
+        title: routine.title,
+        count: routine.exercises.length,
+      });
+    } catch {
+      // ignore offline error
+    } finally {
+      setSavingMsgId(null);
+    }
+  };
+
+  const handleStartRoutineFromAi = (routine: SuggestedRoutine) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    router.push({
+      pathname: '/workout-active',
+      params: {
+        title: routine.title,
+        exercises: JSON.stringify(routine.exercises),
+      },
+    });
+  };
 
   const handleResetChat = () => {
     Haptics.selectionAsync();
@@ -756,12 +930,14 @@ export default function AssistantScreen() {
         ? cleaned.slice(0, recMatch.index).trim()
         : cleaned;
       const recommendation = recMatch ? recMatch[1].trim() : undefined;
+      const suggestedRoutine = extractSuggestedRoutine(aiReply || cleaned, text);
 
       const aiMsg: Message = {
         id: createId(),
         sender: 'ai',
         text: aiReply || cleaned,
         recommendation,
+        suggestedRoutine,
         timestamp: getCurrentTime(),
       };
 
@@ -864,6 +1040,48 @@ export default function AssistantScreen() {
                         </Text>
                       </View>
                     ) : null}
+
+                    {item.suggestedRoutine ? (
+                      <View style={styles.routineActionRow}>
+                        <TouchableOpacity
+                          activeOpacity={0.8}
+                          disabled={item.savedRoutine || savingMsgId === item.id}
+                          onPress={() =>
+                            handleAddRoutineFromAi(item.id, item.suggestedRoutine!)
+                          }
+                          style={[
+                            styles.addRoutineBtn,
+                            item.savedRoutine ? styles.addRoutineBtnSaved : null,
+                          ]}>
+                          <Ionicons
+                            name={item.savedRoutine ? 'checkmark-circle' : 'add-circle-outline'}
+                            size={15}
+                            color={item.savedRoutine ? '#10B981' : '#FFFFFF'}
+                          />
+                          <Text
+                            style={[
+                              styles.addRoutineBtnText,
+                              item.savedRoutine ? styles.addRoutineBtnTextSaved : null,
+                            ]}>
+                            {item.savedRoutine
+                              ? 'Ditambahkan ke Workout'
+                              : savingMsgId === item.id
+                              ? 'Menyimpan...'
+                              : 'Tambah ke Workout'}
+                          </Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          activeOpacity={0.82}
+                          onPress={() =>
+                            handleStartRoutineFromAi(item.suggestedRoutine!)
+                          }
+                          style={styles.startAiWorkoutBtn}>
+                          <Ionicons name="play" size={13} color="#FFFFFF" />
+                          <Text style={styles.startAiWorkoutBtnText}>Mulai</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ) : null}
                   </View>
                 </View>
               );
@@ -957,6 +1175,20 @@ export default function AssistantScreen() {
           </View>
         </View>
       </KeyboardAvoidingView>
+
+      <ConfirmModal
+        visible={savedModalInfo !== null}
+        title="Ditambahkan ke Workout!"
+        message={`Routine "${savedModalInfo?.title || ''}" (${savedModalInfo?.count || 0} gerakan) sudah disimpan ke tab Workout > Routine dan siap dipakai.`}
+        confirmLabel="Lihat Workout"
+        cancelLabel="Tutup"
+        icon="checkmark-circle-outline"
+        onConfirm={() => {
+          setSavedModalInfo(null);
+          router.push('/(tabs)/workout');
+        }}
+        onCancel={() => setSavedModalInfo(null)}
+      />
     </SafeAreaView>
   );
 }
@@ -1257,5 +1489,51 @@ const styles = StyleSheet.create({
     backgroundColor: '#141417',
     borderWidth: 1,
     borderColor: '#222226',
+  },
+  routineActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+  },
+  addRoutineBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#18181E',
+    borderWidth: 1,
+    borderColor: '#2E2E36',
+    borderRadius: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+  },
+  addRoutineBtnSaved: {
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    borderColor: 'rgba(16, 185, 129, 0.35)',
+  },
+  addRoutineBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  addRoutineBtnTextSaved: {
+    color: '#10B981',
+  },
+  startAiWorkoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: '#BE3144',
+    borderRadius: 10,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+  },
+  startAiWorkoutBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '800',
   },
 });

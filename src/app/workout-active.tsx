@@ -163,6 +163,59 @@ export default function WorkoutActiveScreen() {
     ? totalCompletedVolume.toLocaleString()
     : Number(totalCompletedVolume.toFixed(1)).toLocaleString();
 
+  const isMealOrNoteItem = (name: string) =>
+    /\b(nasi|ayam|daging|sapi|ikan|telur|tahu|tempe|susu|whey|oat|oatmeal|pisang|alpukat|kentang|ubi|roti|buah|sayur|makan|sarapan|cemilan|snack|lunch|dinner|breakfast|minum|kalori|protein|karbo)\b/i.test(
+      name
+    );
+
+  const isNutritionPlan =
+    /\b(nutrition|meal|bulking\s*meal|cutting\s*meal)\b/i.test(workoutTitle) ||
+    (allExercises.length > 0 &&
+      allExercises.every((ex) => isMealOrNoteItem(ex.name)));
+
+  // Render a clean Note card for nutrition/meal items without KG & REPS
+  const renderMealNoteCard = (exerciseKey: string, noteText: string) => {
+    const currentSets = getExerciseSets(exerciseKey);
+    const firstItem = currentSets[0] || {
+      setNumber: 1,
+      prev: '-',
+      weight: '',
+      reps: '',
+      completed: false,
+    };
+
+    return (
+      <View className="mt-2.5 mb-3 px-4 py-3.5 rounded-xl border border-[#1F1F24] bg-[#0A0A0C]">
+        <Text className="text-[#71717A] text-[10px] font-extrabold tracking-wider uppercase mb-1">
+          NUTRITION NOTE
+        </Text>
+        <Text className="text-[#E4E4E7] text-xs leading-5 mb-3">
+          {noteText}
+        </Text>
+        <TouchableOpacity
+          activeOpacity={0.8}
+          onPress={() => toggleSetComplete(exerciseKey, 0)}
+          className={`px-3 py-2 rounded-lg border flex-row items-center justify-between ${
+            firstItem.completed
+              ? 'bg-[#0D2118] border-[#10B981]/50'
+              : 'bg-[#121216] border-[#27272A]'
+          }`}>
+          <Text
+            className={`text-xs font-bold ${
+              firstItem.completed ? 'text-[#10B981]' : 'text-[#A1A1AA]'
+            }`}>
+            {firstItem.completed ? 'Selesai dikonsumsi' : 'Tandai selesai'}
+          </Text>
+          <Ionicons
+            name={firstItem.completed ? 'checkmark-circle' : 'ellipse-outline'}
+            size={16}
+            color={firstItem.completed ? '#10B981' : '#71717A'}
+          />
+        </TouchableOpacity>
+      </View>
+    );
+  };
+
   const activeRestKey =
     activeRestExerciseKey && (exerciseRestRemaining[activeRestExerciseKey] ?? 0) > 0
       ? activeRestExerciseKey
@@ -466,21 +519,25 @@ export default function WorkoutActiveScreen() {
             </Text>
           </TouchableOpacity>
 
-          <View className="flex-1 items-center">
-            <Text className="text-[#71717A] text-[10px] font-extrabold tracking-wider uppercase text-center mb-0.5">
-              VOLUME
-            </Text>
-            <Text className="text-white text-xl font-black font-mono text-center">
-              {formattedVolume} kg
-            </Text>
-          </View>
+          {!isNutritionPlan && (
+            <View className="flex-1 items-center">
+              <Text className="text-[#71717A] text-[10px] font-extrabold tracking-wider uppercase text-center mb-0.5">
+                VOLUME
+              </Text>
+              <Text className="text-white text-xl font-black font-mono text-center">
+                {formattedVolume} kg
+              </Text>
+            </View>
+          )}
 
           <View className="flex-1 items-center">
             <Text className="text-[#71717A] text-[10px] font-extrabold tracking-wider uppercase text-center mb-0.5">
-              SETS
+              {isNutritionPlan ? 'MEALS DONE' : 'SETS'}
             </Text>
             <Text className="text-white text-xl font-black font-mono text-center">
-              {totalCompletedSets}
+              {isNutritionPlan
+                ? `${allExercises.filter((ex) => getExerciseSets(ex.key)[0]?.completed).length}/${allExercises.length}`
+                : totalCompletedSets}
             </Text>
           </View>
         </View>
@@ -490,7 +547,10 @@ export default function WorkoutActiveScreen() {
           const isExpanded = !collapsedMap[exercise.key];
           const configuredRest = exerciseRestDurations[exercise.key] ?? null;
           const remainingRest = exerciseRestRemaining[exercise.key] ?? 0;
-          const imageUrl = exerciseImageMap[exercise.name.toLowerCase()] ?? null;
+          const isItemMeal = isNutritionPlan || isMealOrNoteItem(exercise.name);
+          const imageUrl = isItemMeal
+            ? null
+            : (exerciseImageMap[exercise.name.toLowerCase()] ?? null);
 
           return (
             <View key={`${exercise.key}-${index}`} className="mb-4">
@@ -508,11 +568,17 @@ export default function WorkoutActiveScreen() {
                         autoplay={false}
                       />
                     ) : (
-                      <Ionicons name="barbell-outline" size={20} color="#BE3144" />
+                      <Ionicons
+                        name={isItemMeal ? 'restaurant-outline' : 'barbell-outline'}
+                        size={20}
+                        color="#BE3144"
+                      />
                     )}
                   </View>
-                  <Text className="flex-1 text-white text-xl font-bold tracking-tight">
-                    {exercise.name}
+                  <Text
+                    numberOfLines={2}
+                    className="flex-1 text-white text-xl font-bold tracking-tight">
+                    {exercise.name.split(/\s*[—–:]\s*/)[0]}
                   </Text>
                 </View>
                 <Ionicons
@@ -522,39 +588,44 @@ export default function WorkoutActiveScreen() {
                 />
               </TouchableOpacity>
 
-              {/* Per-Exercise Stopwatch Rest Timer Button (below exercise name) */}
-              <View className="flex-row items-center mt-2 mb-3">
-                <TouchableOpacity
-                  activeOpacity={0.75}
-                  onPress={() => openRestPicker(exercise.key, exercise.name)}
-                  className={`flex-row items-center gap-1.5 px-3 py-1.5 rounded-xl border ${
-                    remainingRest > 0
-                      ? 'bg-[#BE3144]/15 border-[#BE3144]/50'
-                      : configuredRest
-                      ? 'bg-[#121216] border-[#27272A]'
-                      : 'bg-[#0A0A0C] border-[#1F1F24]'
-                  }`}>
-                  <Ionicons
-                    name="stopwatch-outline"
-                    size={17}
-                    color={
-                      remainingRest > 0 || configuredRest ? '#BE3144' : '#A1A1AA'
-                    }
-                  />
-                  <Text
-                    className={`text-xs font-bold ${
+              {/* Per-Exercise Stopwatch Rest Timer Button (hidden for meal/note items) */}
+              {!isItemMeal && (
+                <View className="flex-row items-center mt-2 mb-3">
+                  <TouchableOpacity
+                    activeOpacity={0.75}
+                    onPress={() => openRestPicker(exercise.key, exercise.name)}
+                    className={`flex-row items-center gap-1.5 px-3 py-1.5 rounded-xl border ${
                       remainingRest > 0
-                        ? 'text-[#BE3144]'
+                        ? 'bg-[#BE3144]/15 border-[#BE3144]/50'
                         : configuredRest
-                        ? 'text-white'
-                        : 'text-[#A1A1AA]'
+                        ? 'bg-[#121216] border-[#27272A]'
+                        : 'bg-[#0A0A0C] border-[#1F1F24]'
                     }`}>
-                    {configuredRest ? `: ${formatShortRest(configuredRest)}` : ': Off'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
+                    <Ionicons
+                      name="stopwatch-outline"
+                      size={17}
+                      color={
+                        remainingRest > 0 || configuredRest ? '#BE3144' : '#A1A1AA'
+                      }
+                    />
+                    <Text
+                      className={`text-xs font-bold ${
+                        remainingRest > 0
+                          ? 'text-[#BE3144]'
+                          : configuredRest
+                          ? 'text-white'
+                          : 'text-[#A1A1AA]'
+                      }`}>
+                      {configuredRest ? `: ${formatShortRest(configuredRest)}` : ': Off'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
 
-              {isExpanded && renderExerciseLogTable(exercise.key, exercise.name)}
+              {isExpanded &&
+                (isItemMeal
+                  ? renderMealNoteCard(exercise.key, exercise.name)
+                  : renderExerciseLogTable(exercise.key, exercise.name))}
             </View>
           );
         })}

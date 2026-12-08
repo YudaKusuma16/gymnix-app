@@ -45,10 +45,9 @@ describe('ProfileHeroCard Component (RNTL)', () => {
     expect(onSignInPress).toHaveBeenCalledTimes(1);
   });
 
-  it('renders authenticated athlete info, hides Guest CTA, and fires Edit/Gym/Share actions', async () => {
+  it('renders authenticated athlete info, hides Guest CTA, and fires Edit/Gym actions', async () => {
     const onEditPress = jest.fn();
     const onGymPress = jest.fn();
-    const onSharePress = jest.fn();
     const onSignInPress = jest.fn();
 
     await renderWithProviders(
@@ -57,14 +56,13 @@ describe('ProfileHeroCard Component (RNTL)', () => {
         isAuthenticated={true}
         onEditPress={onEditPress}
         onGymPress={onGymPress}
-        onSharePress={onSharePress}
         onSignInPress={onSignInPress}
       />
     );
 
     expect(screen.getByText('Mickel Pratama')).toBeTruthy();
     expect(screen.getByText('@mickel_550e')).toBeTruthy();
-    expect(screen.getByText('SINCE 2026')).toBeTruthy();
+    expect(screen.getByText('MP')).toBeTruthy();
     expect(screen.getByText('Iron District Gym')).toBeTruthy();
     expect(screen.queryByText('Sign In to Sync')).toBeNull();
 
@@ -73,8 +71,5 @@ describe('ProfileHeroCard Component (RNTL)', () => {
 
     await fireEvent.press(screen.getByText('Iron District Gym'));
     expect(onGymPress).toHaveBeenCalledTimes(1);
-
-    await fireEvent.press(screen.getByText('Share'));
-    expect(onSharePress).toHaveBeenCalledTimes(1);
   });
 });
