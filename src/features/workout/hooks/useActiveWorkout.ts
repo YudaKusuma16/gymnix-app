@@ -70,10 +70,15 @@ export function useActiveWorkout() {
     if (active?.id) {
       const saved = workoutService.getSessionSets(active.id);
       if (saved.length > 0) {
+        const firstActiveExercise = workoutService.getActiveSessionExercises()[0];
         const map: Record<string, SetRecord[]> = {};
         for (const s of saved) {
           const parts = s.logId.split('_log_');
-          const exKey = parts[1] || 'primary';
+          const rawKey = parts[1] || 'primary';
+          const exKey =
+            firstActiveExercise && rawKey === firstActiveExercise
+              ? 'primary'
+              : rawKey;
           if (!map[exKey]) map[exKey] = [];
           map[exKey].push({
             setNumber: s.setNumber,
@@ -269,9 +274,11 @@ export function useActiveWorkout() {
     }));
 
     if (sessionId) {
+      const persistedKey =
+        exerciseKey === 'primary' ? currentExerciseName : exerciseKey;
       workoutService.saveSet({
-        setId: `${sessionId}_${exerciseKey}_set_${targetItem.setNumber}`,
-        logId: `${sessionId}_log_${exerciseKey}`,
+        setId: `${sessionId}_${persistedKey}_set_${targetItem.setNumber}`,
+        logId: `${sessionId}_log_${persistedKey}`,
         setNumber: targetItem.setNumber,
         weightKg: parseFloat(targetItem.weight) || 0,
         reps: parseInt(targetItem.reps, 10) || 0,
@@ -316,9 +323,11 @@ export function useActiveWorkout() {
     }));
 
     if (sessionId) {
+      const persistedKey =
+        exerciseKey === 'primary' ? currentExerciseName : exerciseKey;
       workoutService.saveSet({
-        setId: `${sessionId}_${exerciseKey}_set_${targetItem.setNumber}`,
-        logId: `${sessionId}_log_${exerciseKey}`,
+        setId: `${sessionId}_${persistedKey}_set_${targetItem.setNumber}`,
+        logId: `${sessionId}_log_${persistedKey}`,
         setNumber: targetItem.setNumber,
         weightKg: weightVal,
         reps: repsVal,
@@ -352,9 +361,11 @@ export function useActiveWorkout() {
     }));
 
     if (sessionId) {
+      const persistedKey =
+        exerciseKey === 'primary' ? currentExerciseName : exerciseKey;
       workoutService.saveSet({
-        setId: `${sessionId}_${exerciseKey}_set_${targetItem.setNumber}`,
-        logId: `${sessionId}_log_${exerciseKey}`,
+        setId: `${sessionId}_${persistedKey}_set_${targetItem.setNumber}`,
+        logId: `${sessionId}_log_${persistedKey}`,
         setNumber: targetItem.setNumber,
         weightKg: weightVal,
         reps: repsVal,
@@ -450,7 +461,9 @@ export function useActiveWorkout() {
     }
   };
 
-    const [activeConfirmModal, setActiveConfirmModal] = useState<'finish' | 'discard' | null>(null);
+    const [activeConfirmModal, setActiveConfirmModal] = useState<
+      'finish' | 'discard' | 'empty_logs' | null
+    >(null);
 
     const workoutSummary = useMemo(() => {
       const allSets = Object.values(exerciseSets).flat();
@@ -467,6 +480,11 @@ export function useActiveWorkout() {
     }, [exerciseSets, elapsedSeconds]);
 
     const handleFinishWorkout = () => {
+      if (workoutSummary.completedSetsCount === 0) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        setActiveConfirmModal('empty_logs');
+        return;
+      }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setActiveConfirmModal('finish');
     };
@@ -477,13 +495,15 @@ export function useActiveWorkout() {
       const activeId =
         sessionId || workoutService.getActiveSession()?.id || generateUuidV4();
       for (const [exKey, setList] of Object.entries(exerciseSets)) {
+        const persistedKey =
+          exKey === 'primary' ? currentExerciseName : exKey;
         for (const s of setList) {
           const w = parseFloat(s.weight) || 0;
           const r = parseInt(s.reps, 10) || 0;
           if (s.completed || w > 0 || r > 0) {
             await workoutService.saveSet({
-              setId: `${activeId}_${exKey}_set_${s.setNumber}`,
-              logId: `${activeId}_log_${exKey}`,
+              setId: `${activeId}_${persistedKey}_set_${s.setNumber}`,
+              logId: `${activeId}_log_${persistedKey}`,
               setNumber: s.setNumber,
               weightKg: w,
               reps: r,

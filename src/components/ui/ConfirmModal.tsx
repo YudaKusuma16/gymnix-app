@@ -17,7 +17,8 @@ export interface ConfirmModalProps {
   confirmLabel?: string;
   cancelLabel?: string | null;
   destructive?: boolean;
-  icon?: ComponentProps<typeof Ionicons>['name'];
+  icon?: ComponentProps<typeof Ionicons>['name'] | null;
+  backgroundColor?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -33,12 +34,15 @@ export function ConfirmModal({
   cancelLabel = 'Cancel',
   destructive = false,
   icon,
+  backgroundColor,
   onConfirm,
   onCancel,
 }: ConfirmModalProps) {
   const accentColor = destructive ? '#EF4444' : '#BE3144';
   const resolvedIcon =
-    icon ?? (destructive ? 'trash-outline' : 'checkmark-circle-outline');
+    icon === null
+      ? null
+      : (icon ?? (destructive ? 'trash-outline' : 'checkmark-circle-outline'));
 
   return (
     <Modal
@@ -47,21 +51,28 @@ export function ConfirmModal({
       animationType="fade"
       onRequestClose={onCancel}>
       <Pressable style={styles.backdrop} onPress={onCancel}>
-        <Pressable style={styles.card} onPress={(e) => e.stopPropagation()}>
-          <View
-            style={[
-              styles.iconCircle,
-              {
-                backgroundColor: destructive
-                  ? 'rgba(239, 68, 68, 0.14)'
-                  : 'rgba(190, 49, 68, 0.16)',
-                borderColor: destructive
-                  ? 'rgba(239, 68, 68, 0.35)'
-                  : 'rgba(190, 49, 68, 0.4)',
-              },
-            ]}>
-            <Ionicons name={resolvedIcon} size={22} color={accentColor} />
-          </View>
+        <Pressable
+          style={[
+            styles.card,
+            backgroundColor ? { backgroundColor } : null,
+          ]}
+          onPress={(e) => e.stopPropagation()}>
+          {resolvedIcon !== null && (
+            <View
+              style={[
+                styles.iconCircle,
+                {
+                  backgroundColor: destructive
+                    ? 'rgba(239, 68, 68, 0.14)'
+                    : 'rgba(190, 49, 68, 0.16)',
+                  borderColor: destructive
+                    ? 'rgba(239, 68, 68, 0.35)'
+                    : 'rgba(190, 49, 68, 0.4)',
+                },
+              ]}>
+              <Ionicons name={resolvedIcon} size={22} color={accentColor} />
+            </View>
+          )}
 
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.message}>{message}</Text>

@@ -783,6 +783,116 @@ export const workoutService = {
   },
 
   /**
+   * Update a completed workout session's title and per-set logs
+   */
+  async updateWorkoutSession(input: {
+    id: string;
+    title: string;
+    groups: {
+      exerciseName: string;
+      sets: { setNumber: number; weightKg: number; reps: number; completed: boolean }[];
+    }[];
+  }): Promise<{ totalVolumeKg: number; completedSetsCount: number }> {
+    const trimmedTitle = input.title.trim() || 'Workout Session';
+    const completedSets = input.groups.flatMap((g) => g.sets).filter((s) => s.completed);
+    const totalVolumeKg = completedSets.reduce(
+      (sum, s) => sum + (Number(s.weightKg) || 0) * (Number(s.reps) || 0),
+      0
+    );
+    const completedSetsCount = completedSets.length;
+    const now = new Date().toISOString();
+    const userId = await resolveActiveUserId();
+    const db = getDatabase();
+
+    if (db) {
+      try {
+        db.runSync(
+          `UPDATE local_workout_sessions
+           SET title = ?, total_volume_kg = ?, sync_status = 'pending', updated_at = ?
+           WHERE id = ?`,
+          [trimmedTitle, totalVolumeKg, now, input.id]
+        );
+
+        db.runSync(
+          `DELETE FROM local_workout_sets WHERE id LIKE ? OR workout_log_id LIKE ?`,
+          [`${input.id}%`, `${input.id}%`]
+        );
+
+        for (const group of input.groups) {
+          for (const s of group.sets) {
+            const setId = `${input.id}_${group.exerciseName}_set_${s.setNumber}`;
+            const logId = `${input.id}_log_${group.exerciseName}`;
+            db.runSync(
+              `INSERT OR REPLACE INTO local_workout_sets (id, workout_log_id, set_number, weight_kg, reps, completed, updated_at, sync_status)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,
+              [
+                setId,
+                logId,
+                s.setNumber,
+                Number(s.weightKg) || 0,
+                Number(s.reps) || 0,
+                s.completed ? 1 : 0,
+                now,
+              ]
+            );
+          }
+        }
+      } catch (err) {
+        console.error('[WorkoutService] Error updating workout session:', err);
+      }
+    }
+
+    if (userId !== GUEST_USER_ID) {
+      try {
+        const cloudSessionId = toDeterministicUuid(input.id);
+        const notes = `Completed ${completedSetsCount} sets with volume ${totalVolumeKg} kg`;
+        await supabase
+          .from('workout_sessions')
+          .update({ title: trimmedTitle, notes })
+          .eq('id', cloudSessionId)
+          .eq('user_id', userId);
+      } catch {
+        // ignore offline error
+      }
+    }
+
+    return { totalVolumeKg, completedSetsCount };
+  },
+
+  /**
+   * Delete a completed workout session and its local sets
+   */
+  async deleteWorkoutSession(sessionId: string): Promise<void> {
+    const userId = await resolveActiveUserId();
+    const db = getDatabase();
+
+    if (db) {
+      try {
+        db.runSync(
+          `DELETE FROM local_workout_sets WHERE id LIKE ? OR workout_log_id LIKE ?`,
+          [`${sessionId}%`, `${sessionId}%`]
+        );
+        db.runSync(`DELETE FROM local_workout_sessions WHERE id = ?`, [sessionId]);
+      } catch (err) {
+        console.error('[WorkoutService] Error deleting workout session:', err);
+      }
+    }
+
+    if (userId !== GUEST_USER_ID) {
+      try {
+        const cloudSessionId = toDeterministicUuid(sessionId);
+        await supabase
+          .from('workout_sessions')
+          .delete()
+          .eq('id', cloudSessionId)
+          .eq('user_id', userId);
+      } catch {
+        // ignore offline error
+      }
+    }
+  },
+
+  /**
    * Fetch recent workout history for current user scope (Merged from SQLite & Supabase)
    */
   async getWorkoutHistory(limit: number = 20) {

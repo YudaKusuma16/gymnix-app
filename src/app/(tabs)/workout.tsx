@@ -1,11 +1,15 @@
 import { ActionSheetModal } from '@/components/ui/ActionSheetModal';
 import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
-import { FONTS } from '@/constants/typography';
 import { GRADIENTS } from '@/constants/gradients';
+import { FONTS } from '@/constants/typography';
 import { exerciseService } from '@/features/exercises/services/exerciseService';
 import type { ExerciseItem } from '@/features/exercises/types/exercise.types';
-import { toLocalDateKey, useWorkoutHub } from '@/features/workout/hooks/useWorkoutHub';
+import {
+  CURRENT_WEEK_INDEX,
+  toLocalDateKey,
+  useWorkoutHub,
+} from '@/features/workout/hooks/useWorkoutHub';
 import {
   CustomSplitItem,
   LocalWorkoutSessionRow,
@@ -13,42 +17,135 @@ import {
 } from '@/features/workout/services/workoutService';
 import * as Haptics from '@/utils/haptics';
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Dimensions,
+  FlatList,
   Modal,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import Body, { type ExtendedBodyPart, type Slug } from 'react-native-body-highlighter';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const SHORT_MONTHS = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ];
-const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const FULL_DAYS = [
+  'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
+];
 
-function formatLocalShortDate(input?: string): string {
-  const d = input ? new Date(input) : new Date();
+function formatSessionDetailDate(input?: string): string {
+  if (!input) return '';
+  const d = new Date(input);
   if (Number.isNaN(d.getTime())) return '';
-  return `${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}`;
+  const hours = String(d.getHours()).padStart(2, '0');
+  const mins = String(d.getMinutes()).padStart(2, '0');
+  return `${FULL_DAYS[d.getDay()]}, ${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}, ${hours}:${mins}`;
+}
+
+function formatDurationVerbose(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  const parts: string[] = [];
+  if (hrs > 0) parts.push(`${hrs}hr`);
+  if (mins > 0 || hrs > 0) parts.push(`${mins}min`);
+  parts.push(`${secs}s`);
+  return parts.join(' ');
+}
+
+function mapMuscleToCategoryAndSlugs(rawMuscle: string): {
+  category: string;
+  slugs: Slug[];
+} {
+  const m = rawMuscle.trim().toLowerCase();
+  if (m.includes('chest') || m.includes('pector')) {
+    return { category: 'Chest', slugs: ['chest'] };
+  }
+  if (m.includes('lat')) {
+    return { category: 'Back', slugs: ['upper-back'] };
+  }
+  if (m.includes('lower back')) {
+    return { category: 'Back', slugs: ['lower-back'] };
+  }
+  if (m.includes('trap')) {
+    return { category: 'Back', slugs: ['trapezius'] };
+  }
+  if (m.includes('back')) {
+    return { category: 'Back', slugs: ['upper-back', 'lower-back'] };
+  }
+  if (m.includes('bicep')) {
+    return { category: 'Arms', slugs: ['biceps'] };
+  }
+  if (m.includes('tricep')) {
+    return { category: 'Arms', slugs: ['triceps'] };
+  }
+  if (m.includes('forearm')) {
+    return { category: 'Arms', slugs: ['forearm'] };
+  }
+  if (m.includes('arm')) {
+    return { category: 'Arms', slugs: ['biceps', 'triceps'] };
+  }
+  if (m.includes('shoulder') || m.includes('delt')) {
+    return { category: 'Shoulders', slugs: ['deltoids'] };
+  }
+  if (m.includes('quad')) {
+    return { category: 'Legs', slugs: ['quadriceps'] };
+  }
+  if (m.includes('hamstring')) {
+    return { category: 'Legs', slugs: ['hamstring'] };
+  }
+  if (m.includes('glute')) {
+    return { category: 'Legs', slugs: ['gluteal'] };
+  }
+  if (m.includes('calv') || m.includes('calf')) {
+    return { category: 'Legs', slugs: ['calves'] };
+  }
+  if (m.includes('adductor') || m.includes('abductor')) {
+    return { category: 'Legs', slugs: ['adductors'] };
+  }
+  if (m.includes('leg') || m.includes('thigh')) {
+    return { category: 'Legs', slugs: ['quadriceps', 'hamstring'] };
+  }
+  if (m.includes('oblique')) {
+    return { category: 'Core', slugs: ['obliques'] };
+  }
+  if (m.includes('ab') || m.includes('core')) {
+    return { category: 'Core', slugs: ['abs'] };
+  }
+  if (m.includes('neck')) {
+    return { category: 'Shoulders', slugs: ['neck'] };
+  }
+  return { category: 'Full Body', slugs: [] };
 }
 
 export default function WorkoutScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const {
-    calendarDays,
+    weeks,
+    currentWeekPage,
     selectedCalendarDay,
+    selectedCalendarItem,
     selectDay,
+    changeWeekPage,
     syncCalendarWithHistory,
     startNewWorkout,
     browseExerciseList,
   } = useWorkoutHub();
+  const [calendarWidth, setCalendarWidth] = useState(
+    () => Dimensions.get('window').width - 40
+  );
 
   const [activeSession, setActiveSession] =
     useState<LocalWorkoutSessionRow | null>(() =>
@@ -71,21 +168,22 @@ export default function WorkoutScreen() {
   const [activeTab, setActiveTab] = useState<'train' | 'routine'>('train');
   const [menuRoutine, setMenuRoutine] = useState<CustomSplitItem | null>(null);
   const [routineToDelete, setRoutineToDelete] = useState<CustomSplitItem | null>(null);
+  const [historyMenuOpen, setHistoryMenuOpen] = useState(false);
+  const [historyToDelete, setHistoryToDelete] = useState<any | null>(null);
+  const [isEditingLog, setIsEditingLog] = useState(false);
+  const [editLogTitle, setEditLogTitle] = useState('');
+  const [editLogGroups, setEditLogGroups] = useState<
+    {
+      exerciseName: string;
+      sets: { setNumber: number; weightKg: string; reps: string; completed: boolean }[];
+    }[]
+  >([]);
+  const [isSavingLogEdit, setIsSavingLogEdit] = useState(false);
 
-  const [showAllLogs, setShowAllLogs] = useState(false);
-
-  const selectedCalendarItem = calendarDays[selectedCalendarDay];
-  const filteredRecentSessions = showAllLogs
-    ? recentSessions
-    : recentSessions.filter((sess) => {
-      if (!selectedCalendarItem?.isoDate || !sess?.started_at) return false;
-      return toLocalDateKey(sess.started_at) === selectedCalendarItem.isoDate;
-    });
-
-  const handleSelectDay = (idx: number) => {
-    setShowAllLogs(false);
-    selectDay(idx);
-  };
+  const filteredRecentSessions = recentSessions.filter((sess) => {
+    if (!selectedCalendarItem?.isoDate || !sess?.started_at) return false;
+    return toLocalDateKey(sess.started_at) === selectedCalendarItem.isoDate;
+  });
 
   useEffect(() => {
     const unsubscribe = workoutService.subscribeActiveSession((session) => {
@@ -100,7 +198,7 @@ export default function WorkoutScreen() {
       const currentActive = workoutService.getActiveSession();
       setActiveSession(currentActive);
 
-      const historyPromise = workoutService.getWorkoutHistory(30);
+      const historyPromise = workoutService.getWorkoutHistory(100);
       const splitsPromise = workoutService.getCustomSplits();
       const exercisesPromise = exercisesLoadedRef.current
         ? Promise.resolve(null)
@@ -133,36 +231,215 @@ export default function WorkoutScreen() {
     }, [loadWorkoutData])
   );
 
-  const handleOpenLogDetail = useCallback((sess: any) => {
-    Haptics.selectionAsync();
-    const rawSets = sess?.id ? workoutService.getSessionSets(sess.id) : [];
-    const groupedMap = new Map<
-      string,
-      { setNumber: number; weightKg: number; reps: number; completed: boolean }[]
-    >();
+  const exerciseImageMap = useMemo(() => {
+    const map: Record<string, string | null> = {};
+    for (const ex of allExercises) {
+      map[ex.name.toLowerCase()] = ex.images?.[0] ?? ex.gif_url ?? null;
+    }
+    return map;
+  }, [allExercises]);
 
-    for (const s of rawSets) {
-      const parts = String(s.logId || '').split('_log_');
-      const rawKey = parts[1] || 'Primary Exercise';
-      const exName = rawKey === 'primary' ? 'Primary Exercise' : rawKey;
-      const list = groupedMap.get(exName) || [];
-      list.push({
-        setNumber: s.setNumber,
-        weightKg: Number(s.weightKg) || 0,
-        reps: Number(s.reps) || 0,
-        completed: Boolean(s.completed),
-      });
-      groupedMap.set(exName, list);
+  const exerciseByNameMap = useMemo(() => {
+    const map = new Map<string, ExerciseItem>();
+    for (const ex of allExercises) {
+      map.set(ex.name.toLowerCase(), ex);
+    }
+    return map;
+  }, [allExercises]);
+
+  const sessionMuscleBreakdown = useMemo(() => {
+    if (selectedLogGroups.length === 0) {
+      return {
+        items: [] as { name: string; pct: number }[],
+        bodyData: [] as ExtendedBodyPart[],
+      };
     }
 
-    const groups = Array.from(groupedMap.entries()).map(([exerciseName, sets]) => ({
-      exerciseName,
-      sets: sets.sort((a, b) => a.setNumber - b.setNumber),
-    }));
+    const categoryScores = new Map<string, number>();
+    const slugIntensity = new Map<Slug, number>();
 
-    setSelectedLogGroups(groups);
-    setSelectedLogSession(sess);
-  }, []);
+    for (const group of selectedLogGroups) {
+      const ex = exerciseByNameMap.get(group.exerciseName.toLowerCase());
+      if (!ex) continue;
+
+      const completedCount = group.sets.filter((s) => s.completed).length;
+      const setWeight = completedCount > 0 ? completedCount : Math.max(1, group.sets.length);
+
+      const primaryList = Array.isArray(ex.primary_muscles) ? ex.primary_muscles : [];
+      const secondaryList = Array.isArray(ex.secondary_muscles) ? ex.secondary_muscles : [];
+
+      for (const raw of primaryList) {
+        const { category, slugs } = mapMuscleToCategoryAndSlugs(raw);
+        categoryScores.set(category, (categoryScores.get(category) ?? 0) + setWeight);
+        for (const slug of slugs) {
+          slugIntensity.set(slug, 2);
+        }
+      }
+
+      for (const raw of secondaryList) {
+        const { category, slugs } = mapMuscleToCategoryAndSlugs(raw);
+        categoryScores.set(category, (categoryScores.get(category) ?? 0) + setWeight * 0.5);
+        for (const slug of slugs) {
+          if (!slugIntensity.has(slug)) {
+            slugIntensity.set(slug, 1);
+          }
+        }
+      }
+    }
+
+    const entries = Array.from(categoryScores.entries()).sort((a, b) => b[1] - a[1]);
+    const totalScore = entries.reduce((sum, [, val]) => sum + val, 0);
+
+    if (totalScore <= 0) {
+      return {
+        items: [] as { name: string; pct: number }[],
+        bodyData: [] as ExtendedBodyPart[],
+      };
+    }
+
+    let runningPct = 0;
+    const items = entries.map(([name, val], idx) => {
+      if (idx === entries.length - 1) {
+        return { name, pct: Math.max(0, 100 - runningPct) };
+      }
+      const pct = Math.round((val / totalScore) * 100);
+      runningPct += pct;
+      return { name, pct };
+    });
+
+    const bodyData: ExtendedBodyPart[] = Array.from(slugIntensity.entries()).map(
+      ([slug, intensity]) => ({ slug, intensity })
+    );
+
+    return { items, bodyData };
+  }, [selectedLogGroups, exerciseByNameMap]);
+
+  const handleOpenLogDetail = useCallback(
+    (sess: any) => {
+      Haptics.selectionAsync();
+      const rawSets = sess?.id ? workoutService.getSessionSets(sess.id) : [];
+      const matchingRoutine = customRoutines.find(
+        (r) =>
+          r.title.trim().toLowerCase() ===
+          String(sess?.title || '').trim().toLowerCase()
+      );
+      const primaryFallbackName =
+        matchingRoutine?.defaultExercises?.[0] || sess?.title || 'Exercise 1';
+
+      const groupedMap = new Map<
+        string,
+        { setNumber: number; weightKg: number; reps: number; completed: boolean }[]
+      >();
+
+      for (const s of rawSets) {
+        const parts = String(s.logId || '').split('_log_');
+        const rawKey = parts[1] || 'primary';
+        const exName = rawKey === 'primary' ? primaryFallbackName : rawKey;
+        const list = groupedMap.get(exName) || [];
+        list.push({
+          setNumber: s.setNumber,
+          weightKg: Number(s.weightKg) || 0,
+          reps: Number(s.reps) || 0,
+          completed: Boolean(s.completed),
+        });
+        groupedMap.set(exName, list);
+      }
+
+      const groups = Array.from(groupedMap.entries()).map(([exerciseName, sets]) => ({
+        exerciseName,
+        sets: sets.sort((a, b) => a.setNumber - b.setNumber),
+      }));
+
+      setIsEditingLog(false);
+      setSelectedLogGroups(groups);
+      setSelectedLogSession(sess);
+    },
+    [customRoutines]
+  );
+
+  const handleStartEditLog = () => {
+    if (!selectedLogSession) return;
+    Haptics.selectionAsync();
+    setEditLogTitle(selectedLogSession.title || 'Workout Session');
+    setEditLogGroups(
+      selectedLogGroups.map((g) => ({
+        exerciseName: g.exerciseName,
+        sets: g.sets.map((s) => ({
+          setNumber: s.setNumber,
+          weightKg: String(s.weightKg),
+          reps: String(s.reps),
+          completed: s.completed,
+        })),
+      }))
+    );
+    setIsEditingLog(true);
+  };
+
+  const handleSaveLogEdit = async () => {
+    if (!selectedLogSession || isSavingLogEdit) return;
+    setIsSavingLogEdit(true);
+    try {
+      const normalizedGroups = editLogGroups.map((g) => ({
+        exerciseName: g.exerciseName,
+        sets: g.sets.map((s) => ({
+          setNumber: s.setNumber,
+          weightKg: parseFloat(s.weightKg) || 0,
+          reps: parseInt(s.reps, 10) || 0,
+          completed: s.completed,
+        })),
+      }));
+
+      const { totalVolumeKg, completedSetsCount } =
+        await workoutService.updateWorkoutSession({
+          id: selectedLogSession.id,
+          title: editLogTitle,
+          groups: normalizedGroups,
+        });
+
+      const updatedTitle = editLogTitle.trim() || 'Workout Session';
+      setSelectedLogGroups(normalizedGroups);
+      setSelectedLogSession((prev: any) =>
+        prev
+          ? {
+            ...prev,
+            title: updatedTitle,
+            total_volume_kg: totalVolumeKg,
+            completed_sets_count: completedSetsCount,
+          }
+          : prev
+      );
+      setRecentSessions((prev) =>
+        prev.map((item) =>
+          item.id === selectedLogSession.id
+            ? {
+              ...item,
+              title: updatedTitle,
+              total_volume_kg: totalVolumeKg,
+              completed_sets_count: completedSetsCount,
+            }
+            : item
+        )
+      );
+      setIsEditingLog(false);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } finally {
+      setIsSavingLogEdit(false);
+    }
+  };
+
+  const confirmDeleteHistorySession = async () => {
+    if (!historyToDelete) return;
+    const target = historyToDelete;
+    setHistoryToDelete(null);
+    setSelectedLogSession(null);
+    setIsEditingLog(false);
+    await workoutService.deleteWorkoutSession(target.id);
+    setRecentSessions((prev) => {
+      const next = prev.filter((item) => item.id !== target.id);
+      syncCalendarWithHistory(next);
+      return next;
+    });
+  };
 
   const handleResumeSession = () => {
     if (!activeSession) return;
@@ -227,13 +504,6 @@ export default function WorkoutScreen() {
       {/* 1. Cohesive Header */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Workout</Text>
-
-        <View style={styles.headerPill}>
-          <Ionicons name="checkmark-done" size={13} color="#BE3144" />
-          <Text style={styles.headerPillText}>
-            {recentSessions.length} Logged
-          </Text>
-        </View>
       </View>
 
       {/* Top Segmented Switcher: Train vs Routine */}
@@ -291,42 +561,74 @@ export default function WorkoutScreen() {
         ]}>
         {activeTab === 'train' ? (
           <>
-            {/* 2. Weekly Calendar Strip */}
-            <View style={styles.calendarStrip}>
-              {calendarDays.map((cal, idx) => {
-                const isActive = selectedCalendarDay === idx;
-                return (
-                  <TouchableOpacity
-                    key={idx}
-                    activeOpacity={0.75}
-                    onPress={() => handleSelectDay(idx)}
-                    style={[
-                      styles.calendarCell,
-                      isActive ? styles.calendarCellActive : null,
-                    ]}>
-                    <Text
-                      style={[
-                        styles.calendarDayText,
-                        isActive ? styles.calendarDayTextActive : null,
-                      ]}>
-                      {cal.day}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.calendarDateText,
-                        isActive ? styles.calendarDateTextActive : null,
-                      ]}>
-                      {cal.date}
-                    </Text>
-                    <View
-                      style={[
-                        styles.calendarDot,
-                        cal.hasWorkout ? styles.calendarDotActive : null,
-                      ]}
-                    />
-                  </TouchableOpacity>
-                );
-              })}
+            {/* 2. Swipeable Weekly Calendar Strip */}
+            <View
+              onLayout={(e) => {
+                const w = e.nativeEvent.layout.width;
+                if (w > 0 && Math.abs(w - calendarWidth) > 1) {
+                  setCalendarWidth(w);
+                }
+              }}
+              style={styles.calendarPagerWrap}>
+              <FlatList
+                data={weeks}
+                horizontal
+                pagingEnabled
+                showsHorizontalScrollIndicator={false}
+                initialScrollIndex={CURRENT_WEEK_INDEX}
+                keyExtractor={(_, weekIdx) => `week-${weekIdx}`}
+                getItemLayout={(_, index) => ({
+                  length: calendarWidth,
+                  offset: calendarWidth * index,
+                  index,
+                })}
+                onMomentumScrollEnd={(e) => {
+                  if (calendarWidth <= 0) return;
+                  const page = Math.round(
+                    e.nativeEvent.contentOffset.x / calendarWidth
+                  );
+                  changeWeekPage(page);
+                }}
+                renderItem={({ item: weekDays, index: weekIdx }) => (
+                  <View style={[styles.calendarStrip, { width: calendarWidth }]}>
+                    {weekDays.map((cal, idx) => {
+                      const isActive =
+                        weekIdx === currentWeekPage && selectedCalendarDay === idx;
+                      return (
+                        <TouchableOpacity
+                          key={cal.isoDate}
+                          activeOpacity={0.75}
+                          onPress={() => selectDay(idx, weekIdx)}
+                          style={[
+                            styles.calendarCell,
+                            isActive ? styles.calendarCellActive : null,
+                          ]}>
+                          <Text
+                            style={[
+                              styles.calendarDayText,
+                              isActive ? styles.calendarDayTextActive : null,
+                            ]}>
+                            {cal.day}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.calendarDateText,
+                              isActive ? styles.calendarDateTextActive : null,
+                            ]}>
+                            {cal.date}
+                          </Text>
+                          <View
+                            style={[
+                              styles.calendarDot,
+                              cal.hasWorkout ? styles.calendarDotActive : null,
+                            ]}
+                          />
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                )}
+              />
             </View>
 
             {/* Active Session Resume Banner */}
@@ -392,24 +694,10 @@ export default function WorkoutScreen() {
               </View>
             </View>
 
-            {/* 4. Recent Logged Sessions from Database */}
+            {/* 4. Workout History for Selected Date */}
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionLabelNoMargin}>
-                  {showAllLogs
-                    ? 'RECENT LOGS'
-                    : `LOGS • ${selectedCalendarItem?.day || ''} ${selectedCalendarItem?.date || ''}`}
-                </Text>
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  onPress={() => {
-                    Haptics.selectionAsync();
-                    setShowAllLogs((prev) => !prev);
-                  }}>
-                  <Text style={styles.sectionMetaAction}>
-                    {showAllLogs ? 'Filter by date' : 'Show all'}
-                  </Text>
-                </TouchableOpacity>
+                <Text style={styles.sectionLabelNoMargin}>HISTORY</Text>
               </View>
 
               {isInitialLoading && recentSessions.length === 0 ? (
@@ -435,22 +723,15 @@ export default function WorkoutScreen() {
                 </View>
               ) : filteredRecentSessions.length === 0 ? (
                 <View style={styles.emptyLogCard}>
-                  <Text style={styles.emptyLogTitle}>
-                    {showAllLogs
-                      ? 'No completed sessions yet'
-                      : `No workouts on ${selectedCalendarItem?.day || ''} ${selectedCalendarItem?.date || ''}`}
-                  </Text>
+                  <Text style={styles.emptyLogTitle}>No workouts</Text>
                   <Text style={styles.emptyLogSub}>
-                    {showAllLogs
-                      ? 'Completed workouts will appear here with total volume and duration.'
-                      : 'Tap another date with a red dot or tap "Show all" to view all sessions.'}
+                    Swipe or tap another date with a red dot to view sessions.
                   </Text>
                 </View>
               ) : (
                 <View style={styles.logList}>
-                  {filteredRecentSessions.slice(0, 10).map((sess, idx, arr) => {
+                  {filteredRecentSessions.map((sess, idx, arr) => {
                     const isLast = idx === arr.length - 1;
-                    const dateFormatted = formatLocalShortDate(sess.started_at);
                     const durationMin = Math.max(
                       1,
                       Math.round((Number(sess.duration_seconds) || 0) / 60)
@@ -463,16 +744,12 @@ export default function WorkoutScreen() {
                         activeOpacity={0.75}
                         onPress={() => handleOpenLogDetail(sess)}
                         style={[styles.logRowCard, !isLast && styles.listRowDivider]}>
-                        <View style={styles.logDateBadge}>
-                          <Text style={styles.logDateText}>{dateFormatted}</Text>
-                        </View>
-
                         <View style={styles.flexOne}>
                           <Text style={styles.logTitle} numberOfLines={1}>
                             {sess.title || 'Workout Session'}
                           </Text>
                           <Text style={styles.logMeta}>
-                            {durationMin} min • Completed
+                            {durationMin} min
                           </Text>
                         </View>
 
@@ -638,40 +915,114 @@ export default function WorkoutScreen() {
         visible={selectedLogSession !== null}
         transparent
         animationType="slide"
-        onRequestClose={() => setSelectedLogSession(null)}>
+        onRequestClose={() => {
+          setIsEditingLog(false);
+          setSelectedLogSession(null);
+        }}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <View style={styles.flexOne}>
-                <Text style={styles.modalTitle} numberOfLines={1}>
-                  {selectedLogSession?.title || 'Workout Session'}
-                </Text>
+                {isEditingLog ? (
+                  <TextInput
+                    value={editLogTitle}
+                    onChangeText={setEditLogTitle}
+                    placeholder="Workout title"
+                    placeholderTextColor="#52525B"
+                    style={styles.modalEditTitleInput}
+                    selectionColor="#BE3144"
+                  />
+                ) : (
+                  <Text style={styles.modalTitle} numberOfLines={1}>
+                    {selectedLogSession?.title || 'Workout Session'}
+                  </Text>
+                )}
                 <Text style={styles.modalSubtitle}>
-                  {selectedLogSession?.started_at
-                      ? (() => {
-                        const d = new Date(selectedLogSession.started_at);
-                        return Number.isNaN(d.getTime())
-                          ? ''
-                          : `${SHORT_DAYS[d.getDay()]}, ${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}`;
-                      })()
-                      : ''}
-                  {' • '}
-                  {Math.max(
-                    1,
-                    Math.round((Number(selectedLogSession?.duration_seconds) || 0) / 60)
-                  )}{' '}
-                  min
-                  {' • '}
-                  {(Number(selectedLogSession?.total_volume_kg) || 0).toLocaleString()} kg vol
+                  {formatSessionDetailDate(
+                    selectedLogSession?.completed_at || selectedLogSession?.started_at
+                  )}
                 </Text>
               </View>
 
+              {!isEditingLog && (
+                <TouchableOpacity
+                  onPress={() => {
+                    Haptics.selectionAsync();
+                    setHistoryMenuOpen(true);
+                  }}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  style={styles.modalCloseBtn}>
+                  <Ionicons name="ellipsis-horizontal" size={18} color="#A1A1AA" />
+                </TouchableOpacity>
+              )}
+
               <TouchableOpacity
-                onPress={() => setSelectedLogSession(null)}
+                onPress={() => {
+                  setIsEditingLog(false);
+                  setSelectedLogSession(null);
+                }}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 style={styles.modalCloseBtn}>
                 <Ionicons name="close" size={18} color="#A1A1AA" />
               </TouchableOpacity>
+            </View>
+
+            {/* Summary Metrics Grid: Row 1 (Time | Exercises | Volume), Row 2 (Sets | Reps) */}
+            <View style={styles.modalMetricsContainer}>
+              <View style={styles.modalMetricsRow}>
+                <View style={styles.modalMetricCol}>
+                  <Text style={styles.modalMetricLabel}>TIME</Text>
+                  <Text style={styles.modalMetricValue}>
+                    {formatDurationVerbose(
+                      Number(selectedLogSession?.duration_seconds) || 0
+                    )}
+                  </Text>
+                </View>
+
+                <View style={styles.modalMetricCol}>
+                  <Text style={styles.modalMetricLabel}>EXERCISES</Text>
+                  <Text style={styles.modalMetricValue}>
+                    {selectedLogGroups.length}
+                  </Text>
+                </View>
+
+                <View style={styles.modalMetricCol}>
+                  <Text style={styles.modalMetricLabel}>VOLUME</Text>
+                  <Text style={styles.modalMetricValue}>
+                    {(Number(selectedLogSession?.total_volume_kg) || 0).toLocaleString()} kg
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.modalMetricsRow}>
+                <View style={styles.modalMetricCol}>
+                  <Text style={styles.modalMetricLabel}>SETS</Text>
+                  <Text style={styles.modalMetricValue}>
+                    {selectedLogGroups.length > 0
+                      ? selectedLogGroups.reduce(
+                        (sum, g) => sum + g.sets.filter((s) => s.completed).length,
+                        0
+                      )
+                      : Number(selectedLogSession?.completed_sets_count) || 0}
+                  </Text>
+                </View>
+
+                <View style={styles.modalMetricCol}>
+                  <Text style={styles.modalMetricLabel}>REPS</Text>
+                  <Text style={styles.modalMetricValue}>
+                    {selectedLogGroups.reduce(
+                      (sum, g) =>
+                        sum +
+                        g.sets
+                          .filter((s) => s.completed)
+                          .reduce((rSum, s) => rSum + s.reps, 0),
+                      0
+                    )}
+                  </Text>
+                </View>
+
+                <View style={styles.modalMetricCol} />
+              </View>
             </View>
 
             <ScrollView
@@ -688,44 +1039,245 @@ export default function WorkoutScreen() {
                   </Text>
                 </View>
               ) : (
-                selectedLogGroups.map((group, gIdx) => (
-                  <View key={`${group.exerciseName}_${gIdx}`} style={styles.modalGroupCard}>
-                    <Text style={styles.modalGroupTitle}>{group.exerciseName}</Text>
-                    <View style={styles.modalSetHeader}>
-                      <Text style={[styles.modalSetHeaderText, { width: 42 }]}>SET</Text>
-                      <Text style={[styles.modalSetHeaderText, { flex: 1 }]}>WEIGHT</Text>
-                      <Text style={[styles.modalSetHeaderText, { flex: 1 }]}>REPS</Text>
-                      <Text style={[styles.modalSetHeaderText, { width: 52, textAlign: 'right' }]}>
-                        STATUS
-                      </Text>
-                    </View>
-                    {group.sets.map((s) => (
-                      <View key={s.setNumber} style={styles.modalSetRow}>
-                        <Text style={[styles.modalSetCell, { width: 42, color: '#A1A1AA' }]}>
-                          {s.setNumber}
-                        </Text>
-                        <Text style={[styles.modalSetCell, { flex: 1 }]}>
-                          {s.weightKg} kg
-                        </Text>
-                        <Text style={[styles.modalSetCell, { flex: 1 }]}>
-                          {s.reps} reps
-                        </Text>
-                        <View style={{ width: 52, alignItems: 'flex-end' }}>
-                          <Ionicons
-                            name={s.completed ? 'checkmark-circle' : 'ellipse-outline'}
-                            size={15}
-                            color={s.completed ? '#10B981' : '#52525B'}
-                          />
+                <>
+                  {sessionMuscleBreakdown.items.length > 0 && (
+                    <View style={styles.modalMuscleCard}>
+                      <View style={styles.modalMuscleListCol}>
+                        <Text style={styles.modalMuscleHeading}>Muscles Worked</Text>
+                        <View style={styles.modalMuscleRows}>
+                          {sessionMuscleBreakdown.items.map((item) => (
+                            <View key={item.name} style={styles.modalMuscleRow}>
+                              <Text style={styles.modalMuscleName}>{item.name}</Text>
+                              <Text style={styles.modalMusclePct}>{item.pct}%</Text>
+                            </View>
+                          ))}
                         </View>
                       </View>
-                    ))}
-                  </View>
-                ))
+
+                      <View style={styles.modalBodyVizRow}>
+                        <Body
+                          data={sessionMuscleBreakdown.bodyData}
+                          side="front"
+                          gender="male"
+                          scale={0.38}
+                          colors={['rgba(190, 49, 68, 0.45)', '#BE3144']}
+                          defaultFill="#22222A"
+                          defaultStroke="#33333D"
+                          border="none"
+                        />
+                        <Body
+                          data={sessionMuscleBreakdown.bodyData}
+                          side="back"
+                          gender="male"
+                          scale={0.38}
+                          colors={['rgba(190, 49, 68, 0.45)', '#BE3144']}
+                          defaultFill="#22222A"
+                          defaultStroke="#33333D"
+                          border="none"
+                        />
+                      </View>
+                    </View>
+                  )}
+
+                  {selectedLogGroups.map((group, gIdx) => {
+                    const thumbUrl =
+                      exerciseImageMap[group.exerciseName.toLowerCase()] ?? null;
+
+                    return (
+                      <View key={`${group.exerciseName}_${gIdx}`} style={styles.modalGroupCard}>
+                        <View style={styles.modalGroupHeader}>
+                          <View style={styles.modalGroupThumb}>
+                            {thumbUrl ? (
+                              <Image
+                                source={{ uri: thumbUrl }}
+                                style={styles.modalGroupThumbImage}
+                                contentFit="cover"
+                                autoplay={false}
+                              />
+                            ) : (
+                              <Ionicons name="barbell-outline" size={18} color="#BE3144" />
+                            )}
+                          </View>
+                          <Text style={styles.modalGroupTitle} numberOfLines={2}>
+                            {group.exerciseName}
+                          </Text>
+                        </View>
+                        <View style={styles.modalSetHeader}>
+                          <Text style={[styles.modalSetHeaderText, { width: 42 }]}>SET</Text>
+                          <Text style={[styles.modalSetHeaderText, { flex: 1 }]}>WEIGHT</Text>
+                          <Text style={[styles.modalSetHeaderText, { flex: 1 }]}>REPS</Text>
+                          <Text style={[styles.modalSetHeaderText, { width: 52, textAlign: 'right' }]}>
+                            STATUS
+                          </Text>
+                        </View>
+                        {isEditingLog ? (
+                          (editLogGroups[gIdx]?.sets || []).map((s, sIdx) => (
+                            <View key={s.setNumber} style={styles.modalSetRow}>
+                              <Text style={[styles.modalSetCell, { width: 42, color: '#A1A1AA' }]}>
+                                {s.setNumber}
+                              </Text>
+                              <View style={{ flex: 1, paddingRight: 8 }}>
+                                <TextInput
+                                  value={s.weightKg}
+                                  onChangeText={(val) =>
+                                    setEditLogGroups((prev) =>
+                                      prev.map((grp, i) =>
+                                        i === gIdx
+                                          ? {
+                                            ...grp,
+                                            sets: grp.sets.map((st, j) =>
+                                              j === sIdx ? { ...st, weightKg: val } : st
+                                            ),
+                                          }
+                                          : grp
+                                      )
+                                    )
+                                  }
+                                  keyboardType="numeric"
+                                  style={styles.modalEditSetInput}
+                                  selectionColor="#BE3144"
+                                />
+                              </View>
+                              <View style={{ flex: 1, paddingRight: 8 }}>
+                                <TextInput
+                                  value={s.reps}
+                                  onChangeText={(val) =>
+                                    setEditLogGroups((prev) =>
+                                      prev.map((grp, i) =>
+                                        i === gIdx
+                                          ? {
+                                            ...grp,
+                                            sets: grp.sets.map((st, j) =>
+                                              j === sIdx ? { ...st, reps: val } : st
+                                            ),
+                                          }
+                                          : grp
+                                      )
+                                    )
+                                  }
+                                  keyboardType="numeric"
+                                  style={styles.modalEditSetInput}
+                                  selectionColor="#BE3144"
+                                />
+                              </View>
+                              <TouchableOpacity
+                                activeOpacity={0.75}
+                                onPress={() =>
+                                  setEditLogGroups((prev) =>
+                                    prev.map((grp, i) =>
+                                      i === gIdx
+                                        ? {
+                                          ...grp,
+                                          sets: grp.sets.map((st, j) =>
+                                            j === sIdx
+                                              ? { ...st, completed: !st.completed }
+                                              : st
+                                          ),
+                                        }
+                                        : grp
+                                    )
+                                  )
+                                }
+                                style={{ width: 52, alignItems: 'flex-end' }}>
+                                <Ionicons
+                                  name={s.completed ? 'checkmark-circle' : 'ellipse-outline'}
+                                  size={18}
+                                  color={s.completed ? '#10B981' : '#52525B'}
+                                />
+                              </TouchableOpacity>
+                            </View>
+                          ))
+                        ) : (
+                          group.sets.map((s) => (
+                            <View key={s.setNumber} style={styles.modalSetRow}>
+                              <Text style={[styles.modalSetCell, { width: 42, color: '#A1A1AA' }]}>
+                                {s.setNumber}
+                              </Text>
+                              <Text style={[styles.modalSetCell, { flex: 1 }]}>
+                                {s.weightKg} kg
+                              </Text>
+                              <Text style={[styles.modalSetCell, { flex: 1 }]}>
+                                {s.reps} reps
+                              </Text>
+                              <View style={{ width: 52, alignItems: 'flex-end' }}>
+                                <Ionicons
+                                  name={s.completed ? 'checkmark-circle' : 'ellipse-outline'}
+                                  size={15}
+                                  color={s.completed ? '#10B981' : '#52525B'}
+                                />
+                              </View>
+                            </View>
+                          ))
+                        )}
+                      </View>
+                    );
+                  })}
+                </>
               )}
             </ScrollView>
+
+            {isEditingLog && (
+              <View style={styles.modalEditActionsRow}>
+                <TouchableOpacity
+                  activeOpacity={0.75}
+                  onPress={() => setIsEditingLog(false)}
+                  style={styles.modalEditCancelBtn}>
+                  <Text style={styles.modalEditCancelText}>Cancel</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={handleSaveLogEdit}
+                  disabled={isSavingLogEdit}
+                  style={styles.modalEditSaveBtn}>
+                  <Text style={styles.modalEditSaveText}>
+                    {isSavingLogEdit ? 'Saving...' : 'Save Changes'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         </View>
       </Modal>
+
+      {/* History Item Three-Dots Slide-Up Menu (Edit / Delete) */}
+      <ActionSheetModal
+        visible={historyMenuOpen}
+        title={selectedLogSession?.title || 'Workout Session'}
+        onClose={() => setHistoryMenuOpen(false)}
+        items={[
+          {
+            label: 'Edit Workout',
+            icon: 'pencil-outline',
+            onPress: handleStartEditLog,
+          },
+          {
+            label: 'Delete Workout',
+            icon: 'close',
+            destructive: true,
+            onPress: () => {
+              if (selectedLogSession) {
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+                setHistoryToDelete(selectedLogSession);
+              }
+            },
+          },
+        ]}
+      />
+
+      {/* Confirm Delete History Session */}
+      <ConfirmModal
+        visible={historyToDelete !== null}
+        title="Hapus History Workout?"
+        message={`Yakin ingin menghapus "${historyToDelete?.title || 'Workout Session'}" dari riwayat latihan?`}
+        confirmLabel="Hapus"
+        cancelLabel="Batal"
+        destructive
+        icon="trash-outline"
+        backgroundColor="#000000"
+        onConfirm={confirmDeleteHistorySession}
+        onCancel={() => setHistoryToDelete(null)}
+      />
     </SafeAreaView>
   );
 }
@@ -781,34 +1333,18 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '700',
   },
-  headerPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#121214',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
-    borderCurve: 'continuous',
-    borderWidth: 1,
-    borderColor: '#222226',
-  },
-  headerPillText: {
-    color: '#D4D4D8',
-    fontSize: 11.5,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 16,
+  },
+  calendarPagerWrap: {
+    marginBottom: 20,
   },
   calendarStrip: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 6,
-    marginBottom: 20,
   },
   calendarCell: {
     flex: 1,
@@ -1157,23 +1693,6 @@ const styles = StyleSheet.create({
     gap: 14,
     paddingVertical: 12,
   },
-  logDateBadge: {
-    backgroundColor: '#121216',
-    borderWidth: 1,
-    borderColor: '#222228',
-    borderRadius: 9,
-    borderCurve: 'continuous',
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    minWidth: 50,
-    alignItems: 'center',
-  },
-  logDateText: {
-    color: '#D4D4D8',
-    fontSize: 11,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
   logTitle: {
     fontFamily: FONTS.bold,
     color: '#FFFFFF',
@@ -1187,11 +1706,6 @@ const styles = StyleSheet.create({
   },
   logVolumeCol: {
     alignItems: 'flex-end',
-  },
-  sectionMetaAction: {
-    color: '#BE3144',
-    fontSize: 12,
-    fontWeight: '700',
   },
   logVolumeRow: {
     flexDirection: 'row',
@@ -1231,9 +1745,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#1C1C22',
+    paddingBottom: 10,
+  },
+  modalMetricsContainer: {
+    paddingVertical: 10,
+    gap: 12,
+  },
+  modalMetricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  modalMetricCol: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  modalMetricLabel: {
+    color: '#71717A',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    marginBottom: 3,
+  },
+  modalMetricValue: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
   },
   modalTitle: {
     fontFamily: FONTS.extrabold,
@@ -1278,6 +1816,53 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 18,
   },
+  modalMuscleCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+    backgroundColor: '#111115',
+    borderWidth: 1,
+    borderColor: '#1E1E24',
+    borderRadius: 16,
+    padding: 14,
+  },
+  modalMuscleListCol: {
+    flex: 1,
+  },
+  modalMuscleHeading: {
+    color: '#71717A',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+    marginBottom: 8,
+  },
+  modalMuscleRows: {
+    gap: 7,
+  },
+  modalMuscleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  modalMuscleName: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  modalMusclePct: {
+    color: '#D4D4D8',
+    fontSize: 13,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  modalBodyVizRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
   modalGroupCard: {
     backgroundColor: '#111115',
     borderWidth: 1,
@@ -1285,11 +1870,33 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 14,
   },
+  modalGroupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 12,
+  },
+  modalGroupThumb: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    borderCurve: 'continuous',
+    backgroundColor: '#16161B',
+    borderWidth: 1,
+    borderColor: '#24242C',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  modalGroupThumbImage: {
+    width: '100%',
+    height: '100%',
+  },
   modalGroupTitle: {
+    flex: 1,
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '800',
-    marginBottom: 10,
   },
   modalSetHeader: {
     flexDirection: 'row',
@@ -1314,5 +1921,64 @@ const styles = StyleSheet.create({
     color: '#E4E4E7',
     fontSize: 13,
     fontWeight: '700',
+  },
+  modalEditTitleInput: {
+    color: '#FFFFFF',
+    fontFamily: FONTS.extrabold,
+    fontSize: 17,
+    backgroundColor: '#141418',
+    borderWidth: 1,
+    borderColor: '#27272E',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  modalEditSetInput: {
+    height: 34,
+    backgroundColor: '#0A0A0C',
+    borderWidth: 1,
+    borderColor: '#27272E',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  modalEditActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#1C1C22',
+  },
+  modalEditCancelBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#16161B',
+    borderWidth: 1,
+    borderColor: '#27272E',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalEditCancelText: {
+    color: '#D4D4D8',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  modalEditSaveBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#BE3144',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalEditSaveText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
   },
 });

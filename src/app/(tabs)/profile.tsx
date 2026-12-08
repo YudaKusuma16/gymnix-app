@@ -32,7 +32,6 @@ export default function ProfileScreen() {
     navigateToEditProfile,
     navigateToHomeGym,
     navigateToSignIn,
-    shareAthletePassport,
   } = useProfile();
 
   useFocusEffect(
@@ -112,7 +111,6 @@ export default function ProfileScreen() {
               isAuthenticated={isAuthenticated}
               onEditPress={navigateToEditProfile}
               onGymPress={navigateToHomeGym}
-              onSharePress={shareAthletePassport}
               onSignInPress={navigateToSignIn}
             />
 

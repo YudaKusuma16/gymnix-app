@@ -314,14 +314,6 @@ export default function HomeScreen() {
         <View style={styles.sectionContainer}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>Weekly Volume</Text>
-
-            {/* Weekly Goal Pill (Target Frekuensi) */}
-            <View style={styles.goalPill}>
-              <Ionicons name="flame" size={12} color="#BE3144" />
-              <Text style={styles.goalPillText}>
-                <Text style={styles.goalPillNumber}>{dashboard.activeDaysCount} / 4</Text> Sessions Done
-              </Text>
-            </View>
           </View>
 
           <View style={styles.chartCard}>
@@ -425,9 +417,6 @@ export default function HomeScreen() {
               }}
               style={styles.recentCard}>
               <View style={styles.recentLeft}>
-                <View style={styles.recentIconBox}>
-                  <Ionicons name="checkmark-done" size={16} color="#BE3144" />
-                </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.recentTitle} numberOfLines={1}>
                     {dashboard.lastSession.title}
@@ -436,11 +425,13 @@ export default function HomeScreen() {
                     {(() => {
                       const d = new Date(dashboard.lastSession.startedAt);
                       const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-                      return Number.isNaN(d.getTime())
+                      const datePart = Number.isNaN(d.getTime())
                         ? ''
                         : `${months[d.getMonth()]} ${d.getDate()}`;
-                    })()}{' '}
-                    • {dashboard.lastSession.durationMinutes} min
+                      return datePart
+                        ? `${datePart}, ${dashboard.lastSession.durationMinutes} min`
+                        : `${dashboard.lastSession.durationMinutes} min`;
+                    })()}
                   </Text>
                 </View>
               </View>
@@ -625,26 +616,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     letterSpacing: -0.2,
-  },
-  goalPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4.5,
-    backgroundColor: 'rgba(190, 49, 68, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(190, 49, 68, 0.28)',
-    borderRadius: 999,
-    paddingHorizontal: 8.5,
-    paddingVertical: 3.5,
-  },
-  goalPillText: {
-    color: '#FFFFFF',
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
-  goalPillNumber: {
-    color: '#BE3144',
-    fontWeight: '800',
   },
   workoutCard: {
     backgroundColor: '#14080B',
@@ -864,16 +835,6 @@ const styles = StyleSheet.create({
     gap: 12,
     flex: 1,
     paddingRight: 8,
-  },
-  recentIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: 'rgba(190, 49, 68, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(190, 49, 68, 0.35)',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   recentTitle: {
     fontFamily: FONTS.bold,

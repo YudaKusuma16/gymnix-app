@@ -640,8 +640,21 @@ export default function WorkoutActiveScreen() {
         message={`Great job! You finished your workout in ${workoutSummary.minutes} minutes with ${workoutSummary.completedSetsCount} sets (${workoutSummary.totalVolumeKg.toLocaleString()} kg total volume).`}
         confirmLabel="Save & Exit"
         cancelLabel="Keep Training"
-        icon="trophy-outline"
+        icon={null}
+        backgroundColor="#000000"
         onConfirm={confirmFinishWorkout}
+        onCancel={closeConfirmModal}
+      />
+
+      <ConfirmModal
+        visible={activeConfirmModal === 'empty_logs'}
+        title="No Sets Logged Yet"
+        message="Please check off at least one completed set before finishing your workout."
+        confirmLabel="OK"
+        cancelLabel={null}
+        icon="alert-circle-outline"
+        backgroundColor="#000000"
+        onConfirm={closeConfirmModal}
         onCancel={closeConfirmModal}
       />
 
@@ -653,6 +666,7 @@ export default function WorkoutActiveScreen() {
         cancelLabel="Keep Going"
         destructive
         icon="trash-outline"
+        backgroundColor="#000000"
         onConfirm={confirmDiscardWorkout}
         onCancel={closeConfirmModal}
       />

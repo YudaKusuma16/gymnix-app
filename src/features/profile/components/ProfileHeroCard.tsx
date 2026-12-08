@@ -11,7 +11,6 @@ interface ProfileHeroCardProps {
   isAuthenticated?: boolean;
   onEditPress: () => void;
   onGymPress: () => void;
-  onSharePress?: () => void;
   onSignInPress?: () => void;
 }
 
@@ -20,7 +19,6 @@ export const ProfileHeroCard = React.memo(function ProfileHeroCard({
   isAuthenticated,
   onEditPress,
   onGymPress,
-  onSharePress,
   onSignInPress,
 }: ProfileHeroCardProps) {
   const avatarUri = profile.avatarUrl;
@@ -67,11 +65,6 @@ export const ProfileHeroCard = React.memo(function ProfileHeroCard({
         <View style={styles.infoCol}>
           <View style={styles.nameBadgeRow}>
             <Text style={styles.athleteName}>{profile.fullName || 'User'}</Text>
-            {profile.memberSince ? (
-              <View style={styles.sinceBadge}>
-                <Text style={styles.sinceBadgeText}>SINCE {profile.memberSince}</Text>
-              </View>
-            ) : null}
           </View>
           <Text style={styles.usernameText}>{profile.username || '@user'}</Text>
 
@@ -113,7 +106,7 @@ export const ProfileHeroCard = React.memo(function ProfileHeroCard({
         </TouchableOpacity>
       )}
 
-      {/* Action Buttons Row: Edit Profile & Share Passport */}
+      {/* Action Button Row: Edit Profile */}
       <View style={styles.actionRow}>
         <TouchableOpacity
           activeOpacity={0.8}
@@ -122,16 +115,6 @@ export const ProfileHeroCard = React.memo(function ProfileHeroCard({
           <Ionicons name="create-outline" size={14} color="#FFFFFF" />
           <Text style={styles.editBtnText}>Edit Profile</Text>
         </TouchableOpacity>
-
-        {onSharePress && (
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={onSharePress}
-            style={styles.shareBtn}>
-            <Ionicons name="share-outline" size={14} color="#BE3144" />
-            <Text style={styles.shareBtnText}>Share</Text>
-          </TouchableOpacity>
-        )}
       </View>
     </View>
   );
@@ -195,20 +178,6 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '800',
     letterSpacing: -0.3,
-  },
-  sinceBadge: {
-    backgroundColor: '#1C1C22',
-    borderWidth: 1,
-    borderColor: '#26262E',
-    borderRadius: 6,
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-  },
-  sinceBadgeText: {
-    color: '#A1A1AA',
-    fontSize: 9.5,
-    fontWeight: '800',
-    letterSpacing: 0.5,
   },
   usernameText: {
     color: '#71717A',
@@ -289,23 +258,5 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.1,
-  },
-  shareBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(190, 49, 68, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(190, 49, 68, 0.28)',
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    paddingVertical: 9,
-    paddingHorizontal: 16,
-  },
-  shareBtnText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
   },
 });
