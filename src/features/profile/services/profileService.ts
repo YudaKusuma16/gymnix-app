@@ -12,7 +12,37 @@ import { workoutService } from '@/features/workout/services/workoutService';
 import { AthleteProfile } from '../types/profile.types';
 
 const PROFILE_CACHE_KEY = 'gymnix_cached_athlete_profile_v1';
+const FULL_PROFILE_CACHE_KEY_PREFIX = 'gymnix_full_profile_v1_';
 const LOCAL_AVATAR_CACHE_KEY = 'gymnix_local_avatar_uri_v1';
+
+async function saveFullProfileCache(userId: string, profile: AthleteProfile): Promise<void> {
+  const key = `${FULL_PROFILE_CACHE_KEY_PREFIX}${userId}`;
+  try {
+    const raw = JSON.stringify(profile);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      localStorage.setItem(key, raw);
+    } else {
+      await SecureStore.setItemAsync(key, raw);
+    }
+  } catch {
+    // non-fatal cache write error
+  }
+}
+
+async function readFullProfileCache(userId: string): Promise<AthleteProfile | null> {
+  const key = `${FULL_PROFILE_CACHE_KEY_PREFIX}${userId}`;
+  try {
+    const raw =
+      Platform.OS === 'web' && typeof window !== 'undefined'
+        ? localStorage.getItem(key)
+        : await SecureStore.getItemAsync(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AthleteProfile;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 async function saveLocalAvatarUri(userId: string, uri: string): Promise<void> {
   try {
@@ -222,7 +252,28 @@ export const profileService = {
         .maybeSingle();
 
       if (error || !data) {
-        return DEFAULT_PROFILE;
+        const cached =
+          (inMemoryFullProfile?.id === user.id ? inMemoryFullProfile : null) ||
+          (await readFullProfileCache(user.id));
+        if (cached) {
+          inMemoryFullProfile = cached;
+          this.setCachedProfile(cached.fullName, cached.avatarUrl ?? null);
+          return cached;
+        }
+        return {
+          ...DEFAULT_PROFILE,
+          id: user.id,
+          fullName:
+            user.user_metadata?.display_name ||
+            user.user_metadata?.full_name ||
+            user.email?.split('@')[0] ||
+            DEFAULT_PROFILE.fullName,
+          initials: computeProfileInitials(
+            user.user_metadata?.display_name ||
+              user.user_metadata?.full_name ||
+              user.email?.split('@')[0]
+          ),
+        };
       }
 
       // Map Supabase snake_case row to AthleteProfile domain object
@@ -391,9 +442,22 @@ export const profileService = {
       };
 
       inMemoryFullProfile = resolvedProfile;
+      saveFullProfileCache(user.id, resolvedProfile).catch(() => {});
       return resolvedProfile;
     } catch (err) {
-      console.warn('[ProfileService] Falling back to default profile:', err);
+      console.warn('[ProfileService] Falling back to cached/default profile:', err);
+      const { data: { session } } = await supabase.auth.getSession().catch(() => ({
+        data: { session: null },
+      }));
+      if (session?.user?.id) {
+        const cached =
+          (inMemoryFullProfile?.id === session.user.id ? inMemoryFullProfile : null) ||
+          (await readFullProfileCache(session.user.id));
+        if (cached) {
+          inMemoryFullProfile = cached;
+          return cached;
+        }
+      }
       return DEFAULT_PROFILE;
     }
   },

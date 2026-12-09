@@ -3,6 +3,7 @@ import { workoutService } from '@/features/workout/services/workoutService';
 import { supabase } from '@/lib/supabase';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Linking from 'expo-linking';
+import * as SecureStore from 'expo-secure-store';
 import * as WebBrowser from 'expo-web-browser';
 import { NativeModules, Platform } from 'react-native';
 import { AuthCredentials, SignUpCredentials } from '../types/auth.types';
@@ -32,6 +33,33 @@ export function formatAuthError(error: any): string {
     return 'Koneksi internet bermasalah. Periksa jaringan Anda.';
   }
   return msg;
+}
+
+const ONBOARDING_DONE_KEY_PREFIX = 'gymnix_onboarding_done_v1_';
+
+async function readOnboardingDoneFlag(userId: string): Promise<boolean> {
+  const key = `${ONBOARDING_DONE_KEY_PREFIX}${userId}`;
+  try {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      return localStorage.getItem(key) === 'true';
+    }
+    return (await SecureStore.getItemAsync(key)) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+async function saveOnboardingDoneFlag(userId: string): Promise<void> {
+  const key = `${ONBOARDING_DONE_KEY_PREFIX}${userId}`;
+  try {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      localStorage.setItem(key, 'true');
+    } else {
+      await SecureStore.setItemAsync(key, 'true');
+    }
+  } catch {
+    // non-fatal cache write error
+  }
 }
 
 export const authService = {
@@ -285,6 +313,10 @@ export const authService = {
    * Check whether the authenticated user still needs to complete initial onboarding
    */
   async needsOnboarding(userId: string): Promise<boolean> {
+    if (await readOnboardingDoneFlag(userId)) {
+      return false;
+    }
+
     try {
       const { data, error } = await supabase
         .from('profiles')
@@ -292,8 +324,15 @@ export const authService = {
         .eq('id', userId)
         .maybeSingle();
 
-      if (error || !data) return true;
-      return !data.gender && !data.fitness_goal && !data.experience_level;
+      // When offline or experiencing a network error, never force onboarding again
+      if (error) return false;
+      if (!data) return true;
+
+      const needs = !data.gender && !data.fitness_goal && !data.experience_level;
+      if (!needs) {
+        await saveOnboardingDoneFlag(userId);
+      }
+      return needs;
     } catch {
       return false;
     }
