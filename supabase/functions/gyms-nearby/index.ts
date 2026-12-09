@@ -1,29 +1,222 @@
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
 };
 
 const GEOAPIFY_PLACES_URL = 'https://api.geoapify.com/v2/places';
+const GEOAPIFY_GEOCODE_SEARCH_URL = 'https://api.geoapify.com/v1/geocode/search';
 const GEOAPIFY_DETAILS_URL = 'https://api.geoapify.com/v2/place-details';
+const GEOAPIFY_ROUTEMATRIX_URL = 'https://api.geoapify.com/v1/routematrix';
+const GEOAPIFY_STATIC_MAP_URL = 'https://maps.geoapify.com/v1/staticmap';
 
-const HARD_NON_GYM_PATTERN =
-  /\b(herbalife|helmet|helm|snack|lapangan|futsal|aula|serba\s*guna|sanggar|kolam\s*renang|swimming\s*pool|badminton|bulu\s*tangkis|billiard|barbershop|apotek|warung|kafe|cafe|coffee|restoran|resto|hotel|kost|sekolah|masjid|gereja)\b/i;
+// Focus Places API purely on indoor fitness centres so all 60 slots go to gyms (not futsal/badminton courts)
+const PLACES_CATEGORIES = 'sport.fitness.fitness_centre';
+const PLACES_LIMIT = 60;
+const GEOCODE_SEARCH_TERMS = ['gym', 'fitness'];
+const GEOCODE_LIMIT = 20;
+const ENRICH_TOP_N = 15;
+const NON_POI_RESULT_TYPES = new Set([
+  'country',
+  'state',
+  'county',
+  'city',
+  'district',
+  'suburb',
+  'postcode',
+  'street',
+]);
 
-const STUDIO_NON_GYM_PATTERN =
-  /\b(yoga|pilates|barre|zumba|aerobic|aerobik|senam|dance|taekwondo|karate|pencak\s*silat|dojo)\b/i;
+const ALWAYS_EXCLUDE_PATTERN =
+  /\b(herbalife|helmet|helm|snack|barbershop|apotek|warung|kafe|cafe|coffee|restoran|resto|kost|sekolah|masjid|gereja)\b/i;
+
+const CONDITIONAL_NON_GYM_PATTERN =
+  /\b(lapangan|futsal|aula|serba\s*guna|sanggar|kolam\s*renang|swimming\s*pool|badminton|bulu\s*tangkis|billiard|hotel|yoga|pilates|barre|zumba|aerobic|aerobik|senam|dance|taekwondo|karate|pencak\s*silat|dojo)\b/i;
 
 const EXPLICIT_GYM_PATTERN =
   /\b(gym|gymnasium|fitness|fitnes|fit\s*hub|fithub|crossfit|barbell|weightlifting|powerlifting|bodybuilding|calisthenics|workout|muscle|iron)\b/i;
 
-const GYM_FALLBACK_IMAGES = [
-  'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?auto=format&fit=crop&w=1000&q=80',
-  'https://images.unsplash.com/photo-1540497077202-7c8a3999166f?auto=format&fit=crop&w=1000&q=80',
-  'https://images.unsplash.com/photo-1517838277536-f5f99be501cd?auto=format&fit=crop&w=1000&q=80',
-  'https://images.unsplash.com/photo-1581009146145-b5ef050c2e1e?auto=format&fit=crop&w=1000&q=80',
-  'https://images.unsplash.com/photo-1574680096145-d05b474e2155?auto=format&fit=crop&w=1000&q=80',
-  'https://images.unsplash.com/photo-1584735935682-2f2b69dff9d2?auto=format&fit=crop&w=1000&q=80',
-];
+// OSM `sport=*` values that indicate a real strength/fitness gym
+const GYM_SPORT_PATTERN =
+  /(fitness|bodybuilding|weightlifting|powerlifting|crossfit|calisthenics|gym|multi)/i;
+
+// OSM `sport=*` values that indicate a non-gym studio/court/pool
+const NON_GYM_SPORT_PATTERN =
+  /(yoga|pilates|dance|aerobics|martial_arts|karate|taekwondo|judo|aikido|kickboxing|pencak_silat|swimming|badminton|tennis|table_tennis|soccer|futsal|basketball|volleyball|billiards|golf|climbing|equestrian|shooting|bowling)/i;
+
+const NON_PUBLIC_ACCESS = new Set(['private', 'no', 'customers']);
+
+function parseSportTags(raw: Record<string, any>): string[] {
+  const sport = typeof raw?.sport === 'string' ? raw.sport : '';
+  return sport
+    .split(/[;,]/)
+    .map((s: string) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * Decide whether a Geoapify/OSM feature is a real, publicly accessible gym
+ * using both the place name and the raw OSM tags (datasource.raw).
+ */
+function isRealPublicGym(props: Record<string, any>): boolean {
+  const name = String(props?.name || '').trim();
+  if (!name || ALWAYS_EXCLUDE_PATTERN.test(name)) return false;
+
+  const raw = props?.datasource?.raw || {};
+  const categories: string[] = Array.isArray(props?.categories) ? props.categories : [];
+  const nameLooksLikeGym = EXPLICIT_GYM_PATTERN.test(name);
+
+  // Outdoor equipment stations are never gyms
+  if (raw.leisure === 'fitness_station' || categories.includes('sport.fitness.fitness_station')) {
+    return false;
+  }
+
+  // Private gyms (hotel, apartment, office) are not open to the public
+  const access = String(raw.access || '').toLowerCase();
+  if (NON_PUBLIC_ACCESS.has(access)) return false;
+
+  const sports = parseSportTags(raw);
+  const hasGymSport = sports.some((s) => GYM_SPORT_PATTERN.test(s));
+  const hasOnlyNonGymSport =
+    sports.length > 0 && !hasGymSport && sports.every((s) => NON_GYM_SPORT_PATTERN.test(s));
+
+  // Studios tagged e.g. sport=yoga / martial_arts / swimming
+  if (hasOnlyNonGymSport && !nameLooksLikeGym) return false;
+
+  // Name clearly indicates a non-gym (yoga studio, futsal court, hotel...) unless it also says gym
+  if (CONDITIONAL_NON_GYM_PATTERN.test(name) && !nameLooksLikeGym) return false;
+
+  const isFitnessCentre =
+    raw.leisure === 'fitness_centre' || categories.includes('sport.fitness.fitness_centre');
+
+  // Generic sports centres are only kept if OSM sport tag or name says it's a gym
+  if (!isFitnessCentre) {
+    return hasGymSport || nameLooksLikeGym;
+  }
+
+  return true;
+}
+
+function normalizeName(name: unknown): string {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  'sport.fitness.fitness_centre': 'Fitness Center',
+  'sport.fitness.gym': 'Gym',
+  'sport.fitness': 'Fitness',
+  'sport.sports_centre': 'Sports Center',
+  'sport.swimming_pool': 'Swimming Pool',
+};
+
+function buildProxyStaticMapUrl(
+  reqUrl: string,
+  lat: number | undefined,
+  lon: number | undefined
+): string | undefined {
+  if (typeof lat !== 'number' || typeof lon !== 'number') return undefined;
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim();
+  const baseOrigin = supabaseUrl || new URL(reqUrl).origin;
+  const params = new URLSearchParams({
+    action: 'staticmap',
+    lat: String(lat),
+    lon: String(lon),
+  });
+  return `${baseOrigin}/functions/v1/gyms-nearby?${params.toString()}`;
+}
+
+function extractCategoryTags(categories: unknown, is24Hours: boolean): string[] {
+  const tags: string[] = [];
+  if (Array.isArray(categories)) {
+    for (const cat of categories) {
+      if (typeof cat === 'string' && CATEGORY_LABELS[cat] && !tags.includes(CATEGORY_LABELS[cat])) {
+        tags.push(CATEGORY_LABELS[cat]);
+      }
+    }
+  }
+  if (is24Hours) {
+    tags.push('24/7 Access');
+  }
+  return tags;
+}
+
+function buildGeoapifyDetailsList(params: {
+  rawOsm: Record<string, any>;
+  is24Hours: boolean;
+  openHoursRaw: string;
+  formattedAddress: string;
+  tel: string;
+  website: string;
+}) {
+  const items: Array<{ id: string; icon: string; iconType: 'ionicons' | 'material'; description: string }> = [];
+  let idx = 1;
+
+  if (params.openHoursRaw) {
+    items.push({
+      id: String(idx++),
+      icon: 'time-outline',
+      iconType: 'ionicons',
+      description: params.is24Hours ? `Open 24 Hours (${params.openHoursRaw})` : params.openHoursRaw,
+    });
+  }
+
+  if (params.formattedAddress) {
+    items.push({
+      id: String(idx++),
+      icon: 'location-outline',
+      iconType: 'ionicons',
+      description: params.formattedAddress,
+    });
+  }
+
+  if (params.tel) {
+    items.push({
+      id: String(idx++),
+      icon: 'call-outline',
+      iconType: 'ionicons',
+      description: params.tel,
+    });
+  }
+
+  if (params.website) {
+    items.push({
+      id: String(idx++),
+      icon: 'globe-outline',
+      iconType: 'ionicons',
+      description: params.website,
+    });
+  }
+
+  const osm = params.rawOsm;
+  if (osm?.air_conditioning === 'yes') {
+    items.push({ id: String(idx++), icon: 'snow-outline', iconType: 'ionicons', description: 'Air Conditioning' });
+  }
+  if (osm?.shower === 'yes') {
+    items.push({ id: String(idx++), icon: 'water-outline', iconType: 'ionicons', description: 'Shower Available' });
+  }
+  if (osm?.sauna === 'yes') {
+    items.push({ id: String(idx++), icon: 'flame-outline', iconType: 'ionicons', description: 'Sauna' });
+  }
+  if (osm?.wheelchair === 'yes') {
+    items.push({ id: String(idx++), icon: 'accessibility-outline', iconType: 'ionicons', description: 'Wheelchair Accessible' });
+  }
+  if (osm?.internet_access && osm.internet_access !== 'no') {
+    items.push({ id: String(idx++), icon: 'wifi-outline', iconType: 'ionicons', description: `Wi-Fi (${osm.internet_access})` });
+  }
+  if (typeof osm?.sport === 'string' && osm.sport.trim().length > 0) {
+    items.push({
+      id: String(idx++),
+      icon: 'barbell-outline',
+      iconType: 'ionicons',
+      description: `Sport: ${osm.sport.split(';').map((s: string) => s.trim()).filter(Boolean).join(', ')}`,
+    });
+  }
+
+  return items;
+}
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371e3;
@@ -35,10 +228,49 @@ function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number)
   return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
 
-async function fetchPlaceDetails(placeId: string, apiKey: string): Promise<Record<string, any> | null> {
+async function fetchGeocodeGymSearch(
+  term: string,
+  latitude: number,
+  longitude: number,
+  radiusMeters: number,
+  apiKey: string
+): Promise<any[]> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 4000);
   try {
-    const url = `${GEOAPIFY_DETAILS_URL}?id=${encodeURIComponent(placeId)}&apiKey=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url);
+    const params = new URLSearchParams({
+      text: term,
+      filter: `circle:${longitude},${latitude},${radiusMeters}`,
+      bias: `proximity:${longitude},${latitude}`,
+      limit: String(GEOCODE_LIMIT),
+      format: 'geojson',
+      apiKey,
+    });
+    const res = await fetch(`${GEOAPIFY_GEOCODE_SEARCH_URL}?${params.toString()}`, {
+      signal: controller.signal,
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    const features: any[] = Array.isArray(json?.features) ? json.features : [];
+    // Keep POI-like results whose name matches gym/fitness (skip streets, suburbs, cities, etc.)
+    return features.filter((f) => {
+      const p = f?.properties || {};
+      const resultType = String(p.result_type || '').toLowerCase();
+      return !NON_POI_RESULT_TYPES.has(resultType) && EXPLICIT_GYM_PATTERN.test(String(p.name || ''));
+    });
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function fetchPlaceDetails(placeId: string, apiKey: string): Promise<Record<string, any> | null> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 4000);
+  try {
+    const url = `${GEOAPIFY_DETAILS_URL}?id=${encodeURIComponent(placeId)}&features=details&apiKey=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) return null;
     const json = await res.json();
     const detailsFeature = Array.isArray(json?.features)
@@ -47,12 +279,92 @@ async function fetchPlaceDetails(placeId: string, apiKey: string): Promise<Recor
     return detailsFeature?.properties ?? null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function fetchRouteMatrix(
+  originLat: number,
+  originLon: number,
+  targets: Array<{ lat: number; lon: number }>,
+  apiKey: string
+): Promise<Array<{ distanceMeters: number; timeMinutes: number } | null>> {
+  if (targets.length === 0) return [];
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 4000);
+  try {
+    const res = await fetch(`${GEOAPIFY_ROUTEMATRIX_URL}?apiKey=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        mode: 'drive',
+        sources: [{ location: [originLon, originLat] }],
+        targets: targets.map((t) => ({ location: [t.lon, t.lat] })),
+      }),
+    });
+    if (!res.ok) return [];
+    const json = await res.json();
+    const row = Array.isArray(json?.sources_to_targets?.[0]) ? json.sources_to_targets[0] : [];
+    return row.map((cell: any) => {
+      if (typeof cell?.distance === 'number' && typeof cell?.time === 'number') {
+        return {
+          distanceMeters: Math.round(cell.distance),
+          timeMinutes: Math.max(1, Math.round(cell.time / 60)),
+        };
+      }
+      return null;
+    });
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
+  }
+
+  // Proxy Geoapify Static Map API on GET so GEOAPIFY_API_KEY never leaks to client
+  if (req.method === 'GET') {
+    const url = new URL(req.url);
+    if (url.searchParams.get('action') === 'staticmap') {
+      const apiKey = Deno.env.get('GEOAPIFY_API_KEY')?.trim();
+      const lat = Number(url.searchParams.get('lat'));
+      const lon = Number(url.searchParams.get('lon'));
+      if (!apiKey || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+        return new Response('Bad request', { status: 400, headers: corsHeaders });
+      }
+      const mapParams = new URLSearchParams({
+        style: 'dark-matter-dark-grey',
+        width: '800',
+        height: '420',
+        center: `lonlat:${lon},${lat}`,
+        zoom: '15',
+        marker: `lonlat:${lon},${lat};type:awesome;color:#BE3144;size:medium`,
+        apiKey,
+      });
+      const mapRes = await fetch(`${GEOAPIFY_STATIC_MAP_URL}?${mapParams.toString()}`);
+      if (!mapRes.ok) {
+        return new Response('Map unavailable', { status: mapRes.status, headers: corsHeaders });
+      }
+      const imageBuffer = await mapRes.arrayBuffer();
+      return new Response(imageBuffer, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          'Content-Type': mapRes.headers.get('Content-Type') || 'image/png',
+          'Cache-Control': 'public, max-age=86400',
+        },
+      });
+    }
+    return new Response(JSON.stringify({ error: 'Method not allowed' }), {
+      status: 405,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
   }
 
   if (req.method !== 'POST') {
@@ -71,7 +383,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { latitude, longitude, radiusMeters = 8000 } = await req.json();
+    const { latitude, longitude, radiusMeters = 25000 } = await req.json();
     if (typeof latitude !== 'number' || typeof longitude !== 'number') {
       return new Response(JSON.stringify({ error: 'latitude and longitude are required' }), {
         status: 400,
@@ -80,14 +392,22 @@ Deno.serve(async (req) => {
     }
 
     const params = new URLSearchParams({
-      categories: 'sport.fitness.fitness_centre,sport.fitness.gym',
+      categories: PLACES_CATEGORIES,
+      conditions: 'named',
       filter: `circle:${longitude},${latitude},${radiusMeters}`,
       bias: `proximity:${longitude},${latitude}`,
-      limit: '20',
+      limit: String(PLACES_LIMIT),
       apiKey,
     });
 
-    const placesRes = await fetch(`${GEOAPIFY_PLACES_URL}?${params.toString()}`);
+    // Places API (category-based) + Geocoding Search (name-based) run in parallel
+    const [placesRes, ...geocodeResults] = await Promise.all([
+      fetch(`${GEOAPIFY_PLACES_URL}?${params.toString()}`),
+      ...GEOCODE_SEARCH_TERMS.map((term) =>
+        fetchGeocodeGymSearch(term, latitude, longitude, radiusMeters, apiKey)
+      ),
+    ]);
+
     if (!placesRes.ok) {
       const errBody = await placesRes.text().catch(() => '');
       return new Response(
@@ -97,51 +417,98 @@ Deno.serve(async (req) => {
     }
 
     const placesJson = await placesRes.json();
-    const rawFeatures: any[] = Array.isArray(placesJson?.features) ? placesJson.features : [];
+    const placesFeatures: any[] = Array.isArray(placesJson?.features) ? placesJson.features : [];
+    const geocodeFeatures: any[] = geocodeResults.flat();
 
-    const validFeatures = rawFeatures.filter((f) => {
-      const name = String(f?.properties?.name || '').trim();
-      if (!name || HARD_NON_GYM_PATTERN.test(name)) return false;
-      if (STUDIO_NON_GYM_PATTERN.test(name) && !EXPLICIT_GYM_PATTERN.test(name)) return false;
-      return true;
-    });
+    const validFeatures = [...placesFeatures, ...geocodeFeatures].filter((f) =>
+      isRealPublicGym(f?.properties || {})
+    );
 
-    // Sort closest-first using Geoapify distance or Haversine fallback
-    const sorted = validFeatures
+    // Compute distance (Geoapify distance or Haversine fallback) and sort closest-first
+    const mapped = validFeatures
       .map((f) => {
         const p = f.properties || {};
         const lat = typeof p.lat === 'number' ? p.lat : f?.geometry?.coordinates?.[1];
         const lon = typeof p.lon === 'number' ? p.lon : f?.geometry?.coordinates?.[0];
         const distanceMeters =
-          typeof p.distance === 'number'
-            ? Math.round(p.distance)
-            : typeof lat === 'number' && typeof lon === 'number'
-              ? haversineMeters(latitude, longitude, lat, lon)
-              : 0;
+          typeof lat === 'number' && typeof lon === 'number'
+            ? haversineMeters(latitude, longitude, lat, lon)
+            : typeof p.distance === 'number'
+              ? Math.round(p.distance)
+              : Number.MAX_SAFE_INTEGER;
         return { props: p, lat, lon, distanceMeters };
       })
+      .filter((item) => item.distanceMeters <= radiusMeters)
       .sort((a, b) => a.distanceMeters - b.distanceMeters);
 
-    // Enrich top 10 closest gyms with Geoapify Place Details API
+    // Deduplicate by place_id, then by same normalized name within 150 m (node vs building polygon, Places vs Geocoding)
+    const seenPlaceIds = new Set<string>();
+    const sorted: typeof mapped = [];
+    for (const item of mapped) {
+      const placeId = item.props.place_id ? String(item.props.place_id) : '';
+      if (placeId && seenPlaceIds.has(placeId)) continue;
+
+      const normName = normalizeName(item.props.name);
+      const isDuplicate = sorted.some((existing) => {
+        if (normalizeName(existing.props.name) !== normName) return false;
+        if (
+          typeof item.lat === 'number' &&
+          typeof item.lon === 'number' &&
+          typeof existing.lat === 'number' &&
+          typeof existing.lon === 'number'
+        ) {
+          return haversineMeters(existing.lat, existing.lon, item.lat, item.lon) < 150;
+        }
+        return true;
+      });
+      if (isDuplicate) continue;
+
+      if (placeId) seenPlaceIds.add(placeId);
+      sorted.push(item);
+    }
+
+    // Enrich top N closest gyms with Geoapify Route Matrix API (real road distance & travel time).
+    // Keep the original index of each target so metrics map back to the correct gym.
+    const routeTargets = sorted
+      .slice(0, ENRICH_TOP_N)
+      .map((item, sortedIndex) => ({ sortedIndex, lat: item.lat, lon: item.lon }))
+      .filter(
+        (t): t is { sortedIndex: number; lat: number; lon: number } =>
+          typeof t.lat === 'number' && typeof t.lon === 'number'
+      );
+    const routeMetricsList = await fetchRouteMatrix(latitude, longitude, routeTargets, apiKey);
+    const routeMetricsByIndex = new Map<number, { distanceMeters: number; timeMinutes: number }>();
+    routeTargets.forEach((target, i) => {
+      const metric = routeMetricsList[i];
+      if (metric) routeMetricsByIndex.set(target.sortedIndex, metric);
+    });
+
+    // Enrich top N closest gyms with Geoapify Place Details API
     const gyms = await Promise.all(
       sorted.map(async ({ props, lat, lon, distanceMeters }, index) => {
         const placeId = String(props.place_id || `geoapify_${index}`);
-        const details = index < 10 && props.place_id
+        const details = index < ENRICH_TOP_N && props.place_id
           ? await fetchPlaceDetails(placeId, apiKey)
           : null;
 
         const merged = { ...props, ...(details || {}) };
+        // Re-validate with richer OSM tags from Place Details (access, sport, leisure)
+        if (details && !isRealPublicGym(merged)) return null;
         const rawOsm = merged?.datasource?.raw || {};
-        const distKm = (distanceMeters / 1000).toFixed(1);
+        const routeInfo = routeMetricsByIndex.get(index) ?? null;
+        const effectiveDistanceMeters = routeInfo?.distanceMeters ?? distanceMeters;
+        const distKm = (effectiveDistanceMeters / 1000).toFixed(1);
+        const distanceLabel = routeInfo?.timeMinutes
+          ? `${distKm} km (~${routeInfo.timeMinutes} min)`
+          : `${distKm} km away`;
 
         const openHoursRaw =
-          merged.opening_hours || rawOsm.opening_hours || '';
+          String(merged.opening_hours || rawOsm.opening_hours || '').trim();
         const is24Hours =
-          typeof openHoursRaw === 'string' &&
-          (openHoursRaw.includes('24/7') || openHoursRaw.toLowerCase().includes('24 hours'));
+          openHoursRaw.includes('24/7') || openHoursRaw.toLowerCase().includes('24 hours');
         const openHoursText = is24Hours
           ? 'Open 24 Hours'
-          : openHoursRaw || 'Hours not specified';
+          : openHoursRaw;
 
         const tel =
           merged?.contact?.phone ||
@@ -157,7 +524,7 @@ Deno.serve(async (req) => {
         const formattedAddress =
           merged.formatted ||
           [merged.address_line1, merged.address_line2].filter(Boolean).join(', ') ||
-          'Location available on map';
+          '';
 
         const badge = is24Hours
           ? '24/7'
@@ -165,50 +532,22 @@ Deno.serve(async (req) => {
             ? 'CLOSEST'
             : `${distKm} KM`;
 
-        const tags = ['Gym', 'Free Weights'];
-        if (is24Hours) tags.push('24/7 Access');
-        if (Array.isArray(merged.categories) && merged.categories.includes('sport.fitness.fitness_centre')) {
-          tags.push('Fitness Center');
-        }
-
-        const facilities = [
-          {
-            id: '1',
-            icon: 'barbell-outline',
-            iconType: 'ionicons',
-            description: 'Free Weights & Strength Equipment Area',
-          },
-          {
-            id: '2',
-            icon: 'dumbbell',
-            iconType: 'material',
-            description: 'Full Dumbbell & Resistance Machine Suite',
-          },
-          {
-            id: '3',
-            icon: 'time-outline',
-            iconType: 'ionicons',
-            description: is24Hours ? 'Open 24 Hours Access' : openHoursText,
-          },
-          {
-            id: '4',
-            icon: 'location-outline',
-            iconType: 'ionicons',
-            description: formattedAddress,
-          },
-        ];
-
-        // Deterministic fallback rating for UI compatibility (OSM/Geoapify does not provide user ratings)
-        const hash = placeId.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-        const rating = (4.5 + (hash % 5) * 0.1).toFixed(1);
+        const tags = extractCategoryTags(merged.categories, is24Hours);
+        const facilities = buildGeoapifyDetailsList({
+          rawOsm,
+          is24Hours,
+          openHoursRaw,
+          formattedAddress,
+          tel,
+          website,
+        });
+        const mapImageUrl = buildProxyStaticMapUrl(req.url, lat, lon);
 
         return {
           id: placeId,
-          name: merged.name || 'Fitness Center',
-          rating,
-          reviewCount: 0,
-          distance: `${distKm} km away`,
-          distanceMeters,
+          name: merged.name,
+          distance: distanceLabel,
+          distanceMeters: effectiveDistanceMeters,
           badge,
           tags,
           address: formattedAddress,
@@ -217,17 +556,16 @@ Deno.serve(async (req) => {
           region: merged.state,
           latitude: lat,
           longitude: lon,
-          tel,
-          website,
-          imageUrl: GYM_FALLBACK_IMAGES[index % GYM_FALLBACK_IMAGES.length],
+          tel: tel || undefined,
+          website: website || undefined,
+          mapImageUrl,
           facilities,
-          openHours: openHoursText,
-          isOpenNow: true,
+          openHours: openHoursText || undefined,
         };
       })
     );
 
-    return new Response(JSON.stringify({ gyms }), {
+    return new Response(JSON.stringify({ gyms: gyms.filter(Boolean) }), {
       status: 200,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });

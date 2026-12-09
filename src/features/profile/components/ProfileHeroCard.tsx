@@ -112,7 +112,6 @@ export const ProfileHeroCard = React.memo(function ProfileHeroCard({
           activeOpacity={0.8}
           onPress={onEditPress}
           style={styles.editBtn}>
-          <Ionicons name="create-outline" size={14} color="#FFFFFF" />
           <Text style={styles.editBtnText}>Edit Profile</Text>
         </TouchableOpacity>
       </View>

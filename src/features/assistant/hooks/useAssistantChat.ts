@@ -280,9 +280,11 @@ export function useAssistantChat({ onScrollToEnd }: UseAssistantChatOptions = {}
         title: routine.title,
         defaultExercises: routine.exercises,
       });
-      setMessages((prev) =>
-        prev.map((m) => (m.id === msgId ? { ...m, savedRoutine: true } : m))
-      );
+      setMessages((prev) => {
+        const next = prev.map((m) => (m.id === msgId ? { ...m, savedRoutine: true } : m));
+        persistChatMessages(currentChatId, next).catch(() => {});
+        return next;
+      });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       return true;
     } catch {

@@ -7,7 +7,7 @@ import { supabase } from '@/lib/supabase';
 export async function fetchNearbyGyms(
   latitude: number,
   longitude: number,
-  radiusMeters: number = 8000
+  radiusMeters: number = 25000
 ): Promise<GymItem[]> {
   try {
     const { data, error } = await supabase.functions.invoke('gyms-nearby', {

@@ -8,8 +8,6 @@ export interface GymFacility {
 export interface GymItem {
   id: string;
   name: string;
-  rating: string;
-  reviewCount?: number;
   distance: string;
   distanceMeters?: number;
   badge: string;
@@ -22,8 +20,7 @@ export interface GymItem {
   longitude?: number;
   tel?: string;
   website?: string;
-  imageUrl?: string;
+  mapImageUrl?: string;
   facilities?: GymFacility[];
   openHours?: string;
-  isOpenNow?: boolean;
 }

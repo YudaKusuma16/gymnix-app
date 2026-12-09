@@ -36,7 +36,6 @@ export default function EditProfileScreen() {
       ? cachedProfile.homeGym.name
       : ''
   );
-  const [bio, setBio] = useState(() => cachedProfile?.bio || '');
   const [gender, setGender] = useState<'Male' | 'Female'>(() =>
     String(cachedProfile?.gender || '').toLowerCase() === 'female' ? 'Female' : 'Male'
   );
@@ -108,7 +107,6 @@ export default function EditProfileScreen() {
         if (p.fullName && p.fullName !== 'User') setFullName(p.fullName);
         if (p.username && p.username !== '@user') setUsername(p.username);
         if (p.homeGym?.name && p.homeGym.name !== 'No Gym Selected') setHomeGym(p.homeGym.name);
-        if (p.bio) setBio(p.bio);
         if (p.gender) {
           setGender(p.gender.toLowerCase() === 'female' ? 'Female' : 'Male');
         }
@@ -292,7 +290,6 @@ export default function EditProfileScreen() {
         fullName,
         username,
         homeGym,
-        bio,
         gender,
         age: parseInt(age, 10) || undefined,
         height: parseFloat(height) || undefined,
@@ -397,10 +394,10 @@ export default function EditProfileScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Section 1: Account & Bio */}
+          {/* Section 1: Account */}
           <View className="mb-5">
             <Text className="text-[#71717A] text-[11px] font-extrabold tracking-wider uppercase mb-1.5 pl-1">
-              ACCOUNT & BIO
+              ACCOUNT
             </Text>
             <View
               className="bg-[#121214] border border-[#1E1E22] rounded-2xl overflow-hidden"
@@ -445,23 +442,6 @@ export default function EditProfileScreen() {
                   placeholder="Gym name"
                   placeholderTextColor="#52525B"
                   className="flex-1 text-[#D4D4D8] text-[13.5px] text-right p-0"
-                  selectionColor="#BE3144"
-                />
-              </View>
-
-              <View className="h-[1px] bg-[#1A1A1E] ml-4" />
-
-              {/* Bio */}
-              <View className="px-4 py-3">
-                <Text className="text-white text-[13.5px] font-semibold mb-1">Bio</Text>
-                <TextInput
-                  value={bio}
-                  onChangeText={setBio}
-                  placeholder="Describe your workout split and focus..."
-                  placeholderTextColor="#52525B"
-                  multiline
-                  numberOfLines={2}
-                  className="text-[#D4D4D8] text-xs leading-5 p-0"
                   selectionColor="#BE3144"
                 />
               </View>

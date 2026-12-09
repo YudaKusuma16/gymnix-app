@@ -30,8 +30,6 @@ export default function SettingsScreen() {
     setWeightUnit,
     heightUnit,
     setHeightUnit,
-    distanceUnit,
-    setDistanceUnit,
     showSignOutConfirm,
     setShowSignOutConfirm,
     handleSignOut,
@@ -194,7 +192,7 @@ export default function SettingsScreen() {
             </View>
 
             {/* Height Unit */}
-            <View style={styles.settingItemRow}>
+            <View style={[styles.settingItemRow, styles.lastRow]}>
               <View style={styles.settingInfoLeft}>
                 <Ionicons name="resize-outline" size={18} color="#A1A1AA" />
                 <Text style={styles.settingLabel}>Height</Text>
@@ -234,52 +232,6 @@ export default function SettingsScreen() {
                       heightUnit === 'FT' && styles.unitPillTextActive,
                     ]}>
                     FT
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            {/* Distance Unit */}
-            <View style={[styles.settingItemRow, styles.lastRow]}>
-              <View style={styles.settingInfoLeft}>
-                <Ionicons name="map-outline" size={18} color="#A1A1AA" />
-                <Text style={styles.settingLabel}>Cardio Distance</Text>
-              </View>
-              <View style={styles.unitPillGroup}>
-                <TouchableOpacity
-                  onPress={() => {
-                    Haptics.selectionAsync();
-                    setDistanceUnit('KM');
-                  }}
-                  activeOpacity={0.8}
-                  style={[
-                    styles.unitPillBtn,
-                    distanceUnit === 'KM' && styles.unitPillBtnActive,
-                  ]}>
-                  <Text
-                    style={[
-                      styles.unitPillText,
-                      distanceUnit === 'KM' && styles.unitPillTextActive,
-                    ]}>
-                    KM
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => {
-                    Haptics.selectionAsync();
-                    setDistanceUnit('MI');
-                  }}
-                  activeOpacity={0.8}
-                  style={[
-                    styles.unitPillBtn,
-                    distanceUnit === 'MI' && styles.unitPillBtnActive,
-                  ]}>
-                  <Text
-                    style={[
-                      styles.unitPillText,
-                      distanceUnit === 'MI' && styles.unitPillTextActive,
-                    ]}>
-                    MI
                   </Text>
                 </TouchableOpacity>
               </View>

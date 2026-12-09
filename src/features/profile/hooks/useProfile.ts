@@ -77,15 +77,8 @@ export function useProfile() {
 
   const navigateToHomeGym = useCallback(() => {
     Haptics.selectionAsync();
-    router.push({
-      pathname: '/gym-detail',
-      params: {
-        id: profile.homeGym.id,
-        name: profile.homeGym.name,
-        distance: profile.homeGym.distance,
-      },
-    });
-  }, [router, profile.homeGym]);
+    router.push('/(tabs)/gyms');
+  }, [router]);
 
   const navigateToSignIn = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);

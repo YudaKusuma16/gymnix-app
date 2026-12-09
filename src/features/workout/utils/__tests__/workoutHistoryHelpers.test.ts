@@ -31,10 +31,7 @@ describe('workoutHistoryHelpers', () => {
       category: 'Legs',
       slugs: ['quadriceps'],
     });
-    expect(mapMuscleToCategoryAndSlugs('unknown')).toEqual({
-      category: 'Full Body',
-      slugs: [],
-    });
+    expect(mapMuscleToCategoryAndSlugs('unknown')).toBeNull();
   });
 
   it('computes muscle breakdown percentages and body highlighter data', () => {
@@ -64,6 +61,7 @@ describe('workoutHistoryHelpers', () => {
     );
 
     expect(res.items.reduce((sum, i) => sum + i.pct, 0)).toBe(100);
+    expect(res.items.some((i) => i.name === 'Full Body')).toBe(false);
     expect(res.bodyData).toEqual(
       expect.arrayContaining([
         { slug: 'chest', intensity: 2 },

@@ -164,7 +164,6 @@ export default function RootLayout() {
             contentStyle: { backgroundColor: 'transparent' },
           }}
         />
-        <Stack.Screen name="(gyms)/gym-detail" options={{ animation: stackAnimation }} />
         <Stack.Screen name="(account)/settings" options={{ animation: stackAnimation }} />
         <Stack.Screen name="(account)/edit-profile" options={{ animation: stackAnimation }} />
         <Stack.Screen name="(workout)/exercise-list" options={{ animation: stackAnimation }} />

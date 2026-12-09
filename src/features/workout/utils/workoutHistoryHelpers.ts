@@ -73,10 +73,11 @@ export function formatDurationVerbose(totalSeconds: number): string {
 export function mapMuscleToCategoryAndSlugs(rawMuscle: string): {
   category: string;
   slugs: Slug[];
-} {
+} | null {
   const m = rawMuscle.trim().toLowerCase();
+  if (!m) return null;
   const rule = MUSCLE_CATEGORY_RULES.find((r) => r.match.some((kw) => m.includes(kw)));
-  return rule ? { category: rule.category, slugs: rule.slugs } : { category: 'Full Body', slugs: [] };
+  return rule ? { category: rule.category, slugs: rule.slugs } : null;
 }
 
 export function computeSessionMuscleBreakdown(
@@ -102,15 +103,20 @@ export function computeSessionMuscleBreakdown(
     const secondaryList = Array.isArray(ex.secondary_muscles) ? ex.secondary_muscles : [];
 
     for (const raw of primaryList) {
-      const { category, slugs } = mapMuscleToCategoryAndSlugs(raw);
-      categoryScores.set(category, (categoryScores.get(category) ?? 0) + setWeight);
-      for (const slug of slugs) slugIntensity.set(slug, 2);
+      const mapped = mapMuscleToCategoryAndSlugs(raw);
+      if (!mapped) continue;
+      categoryScores.set(mapped.category, (categoryScores.get(mapped.category) ?? 0) + setWeight);
+      for (const slug of mapped.slugs) slugIntensity.set(slug, 2);
     }
 
     for (const raw of secondaryList) {
-      const { category, slugs } = mapMuscleToCategoryAndSlugs(raw);
-      categoryScores.set(category, (categoryScores.get(category) ?? 0) + setWeight * 0.5);
-      for (const slug of slugs) {
+      const mapped = mapMuscleToCategoryAndSlugs(raw);
+      if (!mapped) continue;
+      categoryScores.set(
+        mapped.category,
+        (categoryScores.get(mapped.category) ?? 0) + setWeight * 0.5
+      );
+      for (const slug of mapped.slugs) {
         if (!slugIntensity.has(slug)) slugIntensity.set(slug, 1);
       }
     }

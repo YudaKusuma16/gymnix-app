@@ -1,9 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import * as Haptics from '@/utils/haptics';
-import { Tabs } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
+import { Tabs, useFocusEffect, usePathname, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BackHandler, Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { FONTS } from '@/constants/typography';
 import { ActiveWorkoutFloatingBar } from '@/features/workout/components/ActiveWorkoutFloatingBar';
 
@@ -29,12 +31,51 @@ function TabIcon({
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const pathname = usePathname();
   const bottomPadding = insets.bottom > 0 ? insets.bottom : 8;
   const tabHeight = 58 + bottomPadding;
+
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const pathnameRef = useRef(pathname);
+  const showExitConfirmRef = useRef(showExitConfirm);
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
+
+  useEffect(() => {
+    showExitConfirmRef.current = showExitConfirm;
+  }, [showExitConfirm]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== 'android') return undefined;
+
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (showExitConfirmRef.current) {
+          setShowExitConfirm(false);
+          return true;
+        }
+        if (pathnameRef.current !== '/home' && pathnameRef.current !== '/') {
+          return false;
+        }
+        if (router.canGoBack()) {
+          return false;
+        }
+        Haptics.selectionAsync();
+        setShowExitConfirm(true);
+        return true;
+      });
+
+      return () => sub.remove();
+    }, [router])
+  );
 
   return (
       <View style={styles.rootContainer}>
       <Tabs
+        backBehavior="initialRoute"
         screenListeners={{
           tabPress: () => {
             Haptics.selectionAsync();
@@ -163,6 +204,19 @@ export default function TabLayout() {
         />
       </Tabs>
       <ActiveWorkoutFloatingBar bottomOffset={tabHeight + 10} />
+      <ConfirmModal
+        visible={showExitConfirm}
+        title="Exit Gymnix?"
+        message="Are you sure you want to close the app?"
+        confirmLabel="Exit"
+        cancelLabel="Cancel"
+        destructive
+        onCancel={() => setShowExitConfirm(false)}
+        onConfirm={() => {
+          setShowExitConfirm(false);
+          BackHandler.exitApp();
+        }}
+      />
     </View>
   );
 }

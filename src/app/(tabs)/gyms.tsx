@@ -1,6 +1,7 @@
-import { useRouter } from 'expo-router';
 import React from 'react';
 import {
+  Linking,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -12,18 +13,12 @@ import {
 import { Skeleton, SkeletonCard } from '@/components/ui/skeleton';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
-import { GRADIENTS } from '@/constants/gradients';
 import * as Haptics from '@/utils/haptics';
 import { useGymList } from '@/features/gyms/hooks/useGymList';
 import { GymItem } from '@/features/gyms/types/gym.types';
 import { useHasActiveWorkout } from '@/features/workout/components/ActiveWorkoutFloatingBar';
 
-const defaultGymImage = require('@/assets/images/gym-images.png');
-
 export default function GymsScreen() {
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const hasActiveWorkout = useHasActiveWorkout();
   const {
@@ -37,33 +32,37 @@ export default function GymsScreen() {
     refreshing,
     onRefresh,
     locationName,
+    errorMessage,
   } = useGymList();
 
   const handleGymPress = (gym: GymItem) => {
     Haptics.selectionAsync();
-    router.push({
-      pathname: '/gym-detail',
-      params: {
-        id: gym.id,
-        name: gym.name,
-        rating: gym.rating,
-        reviewCount: gym.reviewCount?.toString() || '120',
-        distance: gym.distance,
-        address: gym.formattedAddress || gym.address,
-        latitude: gym.latitude?.toString() || '',
-        longitude: gym.longitude?.toString() || '',
-        openHours: gym.openHours || 'Open 06:00 – 23:00',
-        tel: gym.tel || '',
-        website: gym.website || '',
-        imageUrl: gym.imageUrl || '',
-        tags: JSON.stringify(gym.tags || []),
-        facilities: JSON.stringify(gym.facilities || []),
-      },
-    });
-  };
+    const hasCoords =
+      typeof gym.latitude === 'number' && typeof gym.longitude === 'number';
+    const address = gym.formattedAddress || gym.address || '';
+    // Search by name + address so Maps resolves the actual gym instead of the nearest POI to a raw coordinate
+    const query = encodeURIComponent([gym.name, address].filter(Boolean).join(', '));
 
-  const featuredGym = filteredGyms.length > 0 ? filteredGyms[0] : null;
-  const nearbyGymsList = filteredGyms.length > 1 ? filteredGyms.slice(1) : filteredGyms;
+    const url = Platform.select({
+      ios: hasCoords
+        ? `maps://?q=${query}&sll=${gym.latitude},${gym.longitude}`
+        : `maps://?q=${query}`,
+      android: hasCoords
+        ? `geo:${gym.latitude},${gym.longitude}?q=${query}`
+        : `geo:0,0?q=${query}`,
+      default: `https://www.openstreetmap.org/search?query=${query}`,
+    });
+
+    if (url) {
+      Linking.openURL(url).catch(() => {
+        if (hasCoords) {
+          Linking.openURL(
+            `https://www.openstreetmap.org/?mlat=${gym.latitude}&mlon=${gym.longitude}#map=18/${gym.latitude}/${gym.longitude}`
+          ).catch(() => {});
+        }
+      });
+    }
+  };
 
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
@@ -151,31 +150,29 @@ export default function GymsScreen() {
 
         {/* Skeleton Loading */}
         {loading && !refreshing ? (
-          <View style={{ gap: 14, marginTop: 8 }}>
-            <SkeletonCard height={240}>
-              <Skeleton width="100%" height={128} borderRadius={12} />
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 14 }}>
-                <Skeleton width="58%" height={18} />
-                <Skeleton width="18%" height={15} />
-              </View>
-              <Skeleton width="76%" height={13} style={{ marginTop: 8 }} />
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-                <Skeleton width={68} height={22} borderRadius={6} />
-                <Skeleton width={82} height={22} borderRadius={6} />
-              </View>
-            </SkeletonCard>
-
-            {[1, 2, 3].map((idx) => (
-              <SkeletonCard key={idx} height={88}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                  <Skeleton width={60} height={60} borderRadius={12} />
-                  <View style={{ flex: 1, gap: 8 }}>
-                    <Skeleton width="62%" height={16} />
-                    <Skeleton width="44%" height={12} />
-                  </View>
+          <View style={{ gap: 12, marginTop: 8 }}>
+            {[1, 2, 3, 4].map((idx) => (
+              <SkeletonCard key={idx} height={96}>
+                <View style={{ gap: 8 }}>
+                  <Skeleton width="62%" height={16} />
+                  <Skeleton width="42%" height={12} />
+                  <Skeleton width="78%" height={11} />
                 </View>
               </SkeletonCard>
             ))}
+          </View>
+        ) : errorMessage ? (
+          <View style={styles.emptyContainer}>
+            <Ionicons name="cloud-offline-outline" size={44} color="#BE3144" />
+            <Text style={styles.emptyTitle}>Unable to load gyms</Text>
+            <Text style={styles.emptyDesc}>{errorMessage}</Text>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={onRefresh}
+              style={styles.retryBtn}>
+              <Ionicons name="refresh" size={15} color="#FFFFFF" />
+              <Text style={styles.retryBtnText}>Retry</Text>
+            </TouchableOpacity>
           </View>
         ) : filteredGyms.length === 0 ? (
           <View style={styles.emptyContainer}>
@@ -186,132 +183,50 @@ export default function GymsScreen() {
             </Text>
           </View>
         ) : (
-          <>
-            {/* Featured Gym Banner (Top closest result) */}
-            {featuredGym && (
+          <View style={styles.gymList}>
+            {filteredGyms.map((gym) => (
               <TouchableOpacity
-                activeOpacity={0.9}
-                onPress={() => handleGymPress(featuredGym)}
-                style={styles.featuredCard}>
-                <View style={styles.featuredImageSlot}>
-                  <Image
-                    source={featuredGym.imageUrl ? { uri: featuredGym.imageUrl } : defaultGymImage}
-                    style={StyleSheet.absoluteFill}
-                    contentFit="cover"
-                    transition={250}
-                  />
-                  <LinearGradient
-                    colors={[...GRADIENTS.imageScrim]}
-                    style={StyleSheet.absoluteFill}
-                  />
-                  <View style={styles.featuredBadge}>
-                    <Text style={styles.featuredBadgeText}>CLOSEST GYM</Text>
-                  </View>
-                  <View style={styles.featuredOpenBadge}>
-                    <Text style={styles.featuredOpenText}>Geoapify</Text>
-                  </View>
-                </View>
-
-                <View style={styles.featuredBody}>
-                  <View style={styles.featuredTitleRow}>
-                    <Text style={styles.featuredName} numberOfLines={1}>
-                      {featuredGym.name}
+                key={gym.id}
+                activeOpacity={0.8}
+                onPress={() => handleGymPress(gym)}
+                style={styles.gymCard}>
+                <View style={styles.gymInfoCol}>
+                  {/* Name & Distance/Time */}
+                  <View style={styles.gymNameRow}>
+                    <Text style={styles.gymName} numberOfLines={1}>
+                      {gym.name}
                     </Text>
-                    <Text style={styles.featuredDistance}>{featuredGym.distance}</Text>
+                    <Ionicons name="chevron-forward" size={16} color="#52525B" />
                   </View>
 
-                  <Text style={styles.featuredAddress} numberOfLines={1}>
-                    {featuredGym.formattedAddress || featuredGym.address}
-                  </Text>
-
-                  <View style={styles.tagsRow}>
-                    {featuredGym.tags.map((amenity, i) => (
-                      <View key={i} style={styles.tagBadge}>
-                        <Text style={styles.tagText}>{amenity}</Text>
-                      </View>
-                    ))}
+                  <View style={styles.gymMetaRow}>
+                    <Ionicons name="navigate-outline" size={13} color="#BE3144" />
+                    <Text style={styles.gymSubline} numberOfLines={1}>
+                      {gym.distance.replace(/\s*•\s*/g, ' ')}
+                    </Text>
                   </View>
 
-                  <View style={styles.featuredCta}>
-                    <Text style={styles.featuredCtaText}>View Gym Profile & Facilities</Text>
-                    <Ionicons name="arrow-forward" size={15} color="#FFFFFF" />
-                  </View>
+                  {/* Feature Tags */}
+                  {gym.tags.length > 0 && (
+                    <View style={styles.tagsRow}>
+                      {gym.tags.slice(0, 3).map((tag, idx) => (
+                        <View key={idx} style={styles.tagBadge}>
+                          <Text style={styles.tagText}>{tag}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+
+                  {/* Hours or Address */}
+                  {(gym.openHours || gym.formattedAddress || gym.address) ? (
+                    <Text style={styles.openHoursText} numberOfLines={1}>
+                      {gym.openHours || gym.formattedAddress || gym.address}
+                    </Text>
+                  ) : null}
                 </View>
               </TouchableOpacity>
-            )}
-
-            {/* Nearby Gyms Section Header */}
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>Nearby Gyms</Text>
-              <View style={styles.resultsBadge}>
-                <Text style={styles.resultsBadgeText}>
-                  {nearbyGymsList.length} Found
-                </Text>
-              </View>
-            </View>
-
-            {/* Gyms List */}
-            <View style={styles.gymList}>
-              {nearbyGymsList.map((gym) => (
-                <TouchableOpacity
-                  key={gym.id}
-                  activeOpacity={0.8}
-                  onPress={() => handleGymPress(gym)}
-                  style={styles.gymCard}>
-                  {/* Left: Thumbnail Photo with Badge */}
-                  <View style={styles.thumbSlot}>
-                    <Image
-                      source={gym.imageUrl ? { uri: gym.imageUrl } : defaultGymImage}
-                      style={StyleSheet.absoluteFill}
-                      contentFit="cover"
-                      transition={200}
-                    />
-                    <View style={styles.thumbBadge}>
-                      <Text style={styles.thumbBadgeText}>{gym.badge}</Text>
-                    </View>
-                  </View>
-
-                  {/* Right: Gym Information */}
-                  <View style={styles.gymInfoCol}>
-                    <View>
-                      {/* Name & Star Rating */}
-                      <View style={styles.gymNameRow}>
-                        <Text style={styles.gymName} numberOfLines={1}>
-                          {gym.name}
-                        </Text>
-                        <View style={styles.ratingBadge}>
-                          <Ionicons name="star" size={12} color="#BE3144" />
-                          <Text style={styles.ratingText}>{gym.rating}</Text>
-                        </View>
-                      </View>
-
-                      {/* Distance & Address */}
-                      <Text style={styles.gymSubline} numberOfLines={1}>
-                        {gym.distance}
-                      </Text>
-
-                      {/* Feature Tags */}
-                      <View style={styles.tagsRow}>
-                        {gym.tags.slice(0, 2).map((tag, idx) => (
-                          <View key={idx} style={styles.tagBadge}>
-                            <Text style={styles.tagText}>{tag}</Text>
-                          </View>
-                        ))}
-                      </View>
-                    </View>
-
-                    {/* Details Action Button */}
-                    <View style={styles.detailsRow}>
-                      <Text style={styles.openHoursText}>{gym.openHours}</Text>
-                      <View style={styles.detailsBtn}>
-                        <Text style={styles.detailsBtnText}>Details</Text>
-                      </View>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </>
+            ))}
+          </View>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -448,86 +363,27 @@ const styles = StyleSheet.create({
     maxWidth: 260,
     lineHeight: 18,
   },
-  featuredCard: {
-    backgroundColor: '#0A0A0A',
-    borderWidth: 1,
-    borderColor: '#1E1E22',
-    borderRadius: 20,
-    borderCurve: 'continuous',
-    overflow: 'hidden',
-    marginBottom: 20,
-  },
-  featuredImageSlot: {
-    position: 'relative',
-    width: '100%',
-    height: 140,
-    backgroundColor: '#141416',
-  },
-  featuredBadge: {
-    position: 'absolute',
-    top: 10,
-    left: 10,
-    backgroundColor: '#BE3144',
-    paddingHorizontal: 8,
-    paddingVertical: 3.5,
-    borderRadius: 6,
-    borderCurve: 'continuous',
-  },
-  featuredBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 9.5,
-    fontWeight: '900',
-    letterSpacing: 0.6,
-  },
-  featuredOpenBadge: {
-    position: 'absolute',
-    top: 10,
-    right: 10,
-    backgroundColor: 'rgba(16, 185, 129, 0.2)',
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.4)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderCurve: 'continuous',
-  },
-  featuredOpenText: {
-    color: '#34D399',
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  featuredBody: {
-    padding: 16,
-  },
-  featuredTitleRow: {
+  retryBtn: {
+    marginTop: 10,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 3,
+    gap: 6,
+    backgroundColor: '#BE3144',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderCurve: 'continuous',
   },
-  featuredName: {
+  retryBtnText: {
     color: '#FFFFFF',
-    fontSize: 19,
-    fontWeight: '800',
-    flex: 1,
-    marginRight: 8,
-    letterSpacing: -0.3,
-  },
-  featuredDistance: {
-    color: '#BE3144',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
-  },
-  featuredAddress: {
-    color: '#71717A',
-    fontSize: 12,
-    marginBottom: 12,
   },
   tagsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
-    marginBottom: 14,
+    marginTop: 8,
   },
   tagBadge: {
     backgroundColor: '#121214',
@@ -543,47 +399,6 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '600',
   },
-  featuredCta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#BE3144',
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    gap: 6,
-  },
-  featuredCtaText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  sectionTitle: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: -0.2,
-  },
-  resultsBadge: {
-    backgroundColor: '#121214',
-    borderWidth: 1,
-    borderColor: '#24242A',
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-    borderRadius: 6,
-    borderCurve: 'continuous',
-  },
-  resultsBadgeText: {
-    color: '#71717A',
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
   gymList: {
     gap: 12,
   },
@@ -593,89 +408,38 @@ const styles = StyleSheet.create({
     borderColor: '#1E1E22',
     borderRadius: 16,
     borderCurve: 'continuous',
-    padding: 12,
-    flexDirection: 'row',
-  },
-  thumbSlot: {
-    width: 95,
-    height: 95,
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    overflow: 'hidden',
-    position: 'relative',
-    backgroundColor: '#141416',
-  },
-  thumbBadge: {
-    position: 'absolute',
-    top: 6,
-    left: 6,
-    backgroundColor: 'rgba(0, 0, 0, 0.85)',
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  thumbBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 9,
-    fontWeight: '800',
+    padding: 16,
   },
   gymInfoCol: {
     flex: 1,
-    marginLeft: 12,
-    justifyContent: 'space-between',
   },
   gymNameRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 2,
+    marginBottom: 4,
   },
   gymName: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '800',
     flex: 1,
-    marginRight: 6,
+    marginRight: 8,
   },
-  ratingBadge: {
+  gymMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-  },
-  ratingText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
+    gap: 5,
   },
   gymSubline: {
+    color: '#D4D4D8',
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  openHoursText: {
     color: '#71717A',
     fontSize: 11.5,
     fontWeight: '500',
-    marginBottom: 6,
-  },
-  detailsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 4,
-  },
-  openHoursText: {
-    color: '#52525B',
-    fontSize: 10.5,
-    fontWeight: '500',
-  },
-  detailsBtn: {
-    backgroundColor: '#141416',
-    borderWidth: 1,
-    borderColor: '#24242A',
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 8,
-    borderCurve: 'continuous',
-  },
-  detailsBtnText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '700',
+    marginTop: 8,
   },
 });

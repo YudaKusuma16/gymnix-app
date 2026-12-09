@@ -24,10 +24,10 @@ export function SavedMealsList({
       {plans.length === 0 ? (
         <View style={styles.savedEmptyCard}>
           <Ionicons name="restaurant-outline" size={26} color="#71717A" />
-          <Text style={styles.savedEmptyTitle}>Belum Ada Menu Tersimpan</Text>
+          <Text style={styles.savedEmptyTitle}>No Saved Meals Yet</Text>
           <Text style={styles.savedEmptySub}>
-            Minta rekomendasi menu makanan di tab Chat, lalu tekan &quot;Simpan Menu Makanan&quot;
-            untuk menyimpannya di sini.
+            Ask for meal recommendations in the Chat tab, then save them to view your meal plans
+            here.
           </Text>
         </View>
       ) : (
@@ -91,14 +91,10 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   savedEmptyCard: {
-    backgroundColor: '#0A0A0C',
-    borderWidth: 1,
-    borderColor: '#1C1C20',
-    borderRadius: 16,
-    padding: 28,
+    paddingVertical: 48,
+    paddingHorizontal: 16,
     alignItems: 'center',
     gap: 8,
-    marginTop: 12,
   },
   savedEmptyTitle: {
     color: '#FFFFFF',

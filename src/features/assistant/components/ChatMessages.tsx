@@ -78,15 +78,16 @@ export function AiMessageBubble({
                 color={message.savedRoutine ? '#10B981' : '#FFFFFF'}
               />
               <Text
+                numberOfLines={1}
                 style={[
                   styles.secondaryBtnText,
                   message.savedRoutine ? styles.secondaryBtnTextSaved : null,
                 ]}>
                 {message.savedRoutine
-                  ? 'Ditambahkan ke Workout'
+                  ? 'Added to Workout'
                   : isSavingRoutine
-                    ? 'Menyimpan...'
-                    : 'Tambah ke Workout'}
+                    ? 'Saving...'
+                    : 'Add to Workout'}
               </Text>
             </TouchableOpacity>
 
@@ -95,7 +96,7 @@ export function AiMessageBubble({
               onPress={() => onStartRoutine(suggestedRoutine)}
               style={styles.startBtn}>
               <Ionicons name="play" size={13} color="#FFFFFF" />
-              <Text style={styles.startBtnText}>Mulai</Text>
+              <Text style={styles.startBtnText}>Start</Text>
             </TouchableOpacity>
           </View>
         ) : null}
@@ -113,15 +114,16 @@ export function AiMessageBubble({
                 color={message.savedMeal ? '#10B981' : '#FFFFFF'}
               />
               <Text
+                numberOfLines={1}
                 style={[
                   styles.secondaryBtnText,
                   message.savedMeal ? styles.secondaryBtnTextSaved : null,
                 ]}>
                 {message.savedMeal
-                  ? 'Tersimpan di Saved'
+                  ? 'Saved Meals'
                   : isSavingMeal
-                    ? 'Menyimpan...'
-                    : 'Simpan Menu Makanan'}
+                    ? 'Saving...'
+                    : 'Save Meal Plan'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -228,12 +230,17 @@ const styles = StyleSheet.create({
   },
   actionRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 12,
+    alignItems: 'stretch',
+    gap: 10,
+    paddingHorizontal: 15,
+    paddingTop: 12,
+    paddingBottom: 15,
+    borderTopWidth: 1,
+    borderTopColor: '#18181D',
   },
   secondaryBtn: {
     flex: 1,
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -241,9 +248,10 @@ const styles = StyleSheet.create({
     backgroundColor: '#18181E',
     borderWidth: 1,
     borderColor: '#2E2E36',
-    borderRadius: 10,
-    paddingVertical: 9,
-    paddingHorizontal: 10,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
   },
   secondaryBtnSaved: {
     backgroundColor: 'rgba(16, 185, 129, 0.12)',
@@ -251,25 +259,28 @@ const styles = StyleSheet.create({
   },
   secondaryBtnText: {
     color: '#FFFFFF',
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '700',
   },
   secondaryBtnTextSaved: {
     color: '#10B981',
   },
   startBtn: {
+    minWidth: 88,
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    gap: 6,
     backgroundColor: '#BE3144',
-    borderRadius: 10,
-    paddingVertical: 9,
-    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
   },
   startBtnText: {
     color: '#FFFFFF',
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '800',
   },
   userMessageGroup: {

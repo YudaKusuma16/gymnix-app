@@ -271,12 +271,12 @@ export default function HomeScreen() {
 
             {/* Left Editorial Content Stack */}
             <View style={styles.workoutHeroContent}>
-              <View style={styles.workoutKickerRow}>
-                <Ionicons name="barbell-outline" size={13} color="#E63950" />
-                <Text style={styles.workoutKickerText}>
-                  {dashboard.hasCustomSplit ? 'ACTIVE ROUTINE' : 'TRAINING SETUP'}
-                </Text>
-              </View>
+              {dashboard.hasCustomSplit ? (
+                <View style={styles.workoutKickerRow}>
+                  <Ionicons name="barbell-outline" size={13} color="#E63950" />
+                  <Text style={styles.workoutKickerText}>ACTIVE ROUTINE</Text>
+                </View>
+              ) : null}
 
               <Text style={styles.workoutTitle} numberOfLines={2}>
                 {dashboard.hasCustomSplit
@@ -285,7 +285,9 @@ export default function HomeScreen() {
               </Text>
 
               <View style={styles.workoutMetaRow}>
-                <Ionicons name="time-outline" size={13} color="#D4D4D8" />
+                {dashboard.hasCustomSplit ? (
+                  <Ionicons name="time-outline" size={13} color="#D4D4D8" />
+                ) : null}
                 <Text style={styles.workoutDurationText} numberOfLines={1}>
                   {dashboard.hasCustomSplit
                     ? `${dashboard.todayWorkoutDuration || '45 min'} • ${dashboard.todayExercises.length} exercises`
@@ -445,16 +447,11 @@ export default function HomeScreen() {
             </TouchableOpacity>
           ) : (
             <View style={styles.recentEmptyCard}>
-              <View style={styles.recentEmptyTop}>
-                <View style={styles.recentEmptyIconBox}>
-                  <Ionicons name="barbell-outline" size={16} color="#71717A" />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.recentEmptyTitle}>No completed sessions yet</Text>
-                  <Text style={styles.recentEmptySub}>
-                    Complete your first workout to see your progress summary here.
-                  </Text>
-                </View>
+              <View>
+                <Text style={styles.recentEmptyTitle}>No completed sessions yet</Text>
+                <Text style={styles.recentEmptySub}>
+                  Complete your first workout to see your progress summary here.
+                </Text>
               </View>
 
               <TouchableOpacity
@@ -628,7 +625,7 @@ const styles = StyleSheet.create({
     paddingVertical: 18,
     overflow: 'hidden',
     position: 'relative',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
   },
   workoutHeroImage: {
     position: 'absolute',
@@ -866,21 +863,6 @@ const styles = StyleSheet.create({
     borderColor: '#1E1E24',
     padding: 16,
     gap: 14,
-  },
-  recentEmptyTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  recentEmptyIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: '#141418',
-    borderWidth: 1,
-    borderColor: '#222228',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   recentEmptyTitle: {
     color: '#FFFFFF',

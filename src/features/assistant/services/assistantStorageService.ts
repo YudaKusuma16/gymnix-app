@@ -476,11 +476,14 @@ export const assistantStorageService = {
 
         session.messages.forEach((m, idx) => {
           const createdOrder = new Date(Date.now() + idx).toISOString();
+          const rowId = m.id.startsWith(`${session.id}_msg_`)
+            ? m.id
+            : `${session.id}_msg_${m.id}`;
           db.runSync(
             `INSERT OR REPLACE INTO local_ai_chat_messages (id, chat_id, sender, text, recommendation, suggested_routine, suggested_meal_plan, saved_routine, saved_meal, timestamp_label, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
-              `${session.id}_msg_${m.id}`,
+              rowId,
               session.id,
               m.sender,
               m.text,

@@ -3,6 +3,8 @@ import { Platform } from 'react-native';
 
 const ACTIVE_WORKOUT_CHANNEL_ID = 'active-workout';
 const ACTIVE_WORKOUT_NOTIFICATION_ID = 'gymnix-active-workout';
+const REST_TIMER_CHANNEL_ID = 'rest-timer';
+const REST_TIMER_NOTIFICATION_PREFIX = 'gymnix-rest-timer-';
 
 type NotificationsModule = typeof import('expo-notifications');
 
@@ -72,6 +74,13 @@ export async function ensureWorkoutNotificationPermissions(): Promise<boolean> {
         importance: Notifications.AndroidImportance?.HIGH ?? 6,
         vibrationPattern: [0, 250, 150, 250],
         lightColor: '#BE3144',
+      });
+      await Notifications.setNotificationChannelAsync(REST_TIMER_CHANNEL_ID, {
+        name: 'Rest Timer Alerts',
+        importance: Notifications.AndroidImportance?.HIGH ?? 6,
+        vibrationPattern: [0, 350, 150, 350],
+        lightColor: '#BE3144',
+        sound: 'default',
       });
       channelReady = true;
     }
@@ -145,6 +154,100 @@ export async function dismissActiveWorkoutNotification(): Promise<void> {
     ).catch(() => {});
   } catch {
     // Non-fatal
+  }
+}
+
+function getRestNotificationId(exerciseKey: string): string {
+  return `${REST_TIMER_NOTIFICATION_PREFIX}${exerciseKey.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+}
+
+export async function scheduleRestTimerNotification(
+  exerciseKey: string,
+  exerciseName: string,
+  seconds: number
+): Promise<void> {
+  const Notifications = getNotificationsModule();
+  if (!Notifications || seconds <= 0) return;
+
+  try {
+    if (!permissionGranted || (Platform.OS === 'android' && !channelReady)) {
+      const ok = await ensureWorkoutNotificationPermissions();
+      if (!ok) return;
+    }
+
+    const id = getRestNotificationId(exerciseKey);
+    await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
+
+    await Notifications.scheduleNotificationAsync({
+      identifier: id,
+      content: {
+        title: 'Rest Time Complete',
+        body: `${exerciseName} — Time for your next set!`,
+        sound: true,
+        data: { route: '/workout-active' },
+        ...(Platform.OS === 'android'
+          ? { channelId: REST_TIMER_CHANNEL_ID, vibrate: [0, 350, 150, 350] }
+          : {}),
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes?.TIME_INTERVAL ?? ('timeInterval' as any),
+        seconds: Math.max(1, Math.round(seconds)),
+        repeats: false,
+      },
+    });
+  } catch (err) {
+    console.warn('[WorkoutNotifications] Failed to schedule rest timer:', err);
+  }
+}
+
+export async function cancelRestTimerNotification(exerciseKey?: string): Promise<void> {
+  const Notifications = getNotificationsModule();
+  if (!Notifications) return;
+
+  try {
+    if (exerciseKey) {
+      await Notifications.cancelScheduledNotificationAsync(
+        getRestNotificationId(exerciseKey)
+      ).catch(() => {});
+      return;
+    }
+
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+    for (const item of scheduled) {
+      if (item.identifier?.startsWith(REST_TIMER_NOTIFICATION_PREFIX)) {
+        await Notifications.cancelScheduledNotificationAsync(item.identifier).catch(() => {});
+      }
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function showRestTimerFinishedNotification(exerciseName: string): Promise<void> {
+  const Notifications = getNotificationsModule();
+  if (!Notifications) return;
+
+  try {
+    if (!permissionGranted || (Platform.OS === 'android' && !channelReady)) {
+      const ok = await ensureWorkoutNotificationPermissions();
+      if (!ok) return;
+    }
+
+    await Notifications.scheduleNotificationAsync({
+      identifier: `${REST_TIMER_NOTIFICATION_PREFIX}done`,
+      content: {
+        title: 'Rest Time Complete',
+        body: `${exerciseName} — Time for your next set!`,
+        sound: true,
+        data: { route: '/workout-active' },
+        ...(Platform.OS === 'android'
+          ? { channelId: REST_TIMER_CHANNEL_ID, vibrate: [0, 350, 150, 350] }
+          : {}),
+      },
+      trigger: null,
+    });
+  } catch (err) {
+    console.warn('[WorkoutNotifications] Failed to show rest finished notification:', err);
   }
 }
 

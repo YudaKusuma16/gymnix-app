@@ -4,15 +4,14 @@ import * as Haptics from '@/utils/haptics';
 import { GymItem } from '../types/gym.types';
 import { fetchNearbyGyms } from '../services/gyms.service';
 
-const DEFAULT_LATITUDE = -6.2088;
-const DEFAULT_LONGITUDE = 106.8456;
+const DEFAULT_RADIUS_METERS = 25000;
+const GPS_TIMEOUT_MS = 6000;
 
 export const GYM_FILTER_CHIPS = [
   'All',
   'Nearest (< 3 km)',
-  'Open Now',
-  'Free Weights',
   '24/7 Access',
+  'Fitness Center',
 ];
 
 export function useGymList() {
@@ -21,14 +20,20 @@ export function useGymList() {
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [selectedFilter, setSelectedFilter] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [locationName, setLocationName] = useState<string>('Central Jakarta');
+  const [locationName, setLocationName] = useState<string>('Locating...');
   const [permissionDenied, setPermissionDenied] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Helper to resolve coordinates safely without crashing if emulator GPS is unavailable
-  const resolveCoordinates = async (): Promise<{ lat: number; lng: number; name: string }> => {
-    let lat = DEFAULT_LATITUDE;
-    let lng = DEFAULT_LONGITUDE;
-    let name = 'Central Jakarta';
+  // Helper to resolve live GPS coordinates without hardcoded city fallbacks
+  const resolveCoordinates = async (): Promise<{
+    lat: number | null;
+    lng: number | null;
+    name: string;
+    denied?: boolean;
+  }> => {
+    let lat: number | null = null;
+    let lng: number | null = null;
+    let name = 'Current Location';
 
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
@@ -36,41 +41,48 @@ export function useGymList() {
       if (status === 'granted') {
         setPermissionDenied(false);
 
-        // Try getting last known position first (fastest and most reliable on emulators)
-        const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
-        if (lastKnown) {
-          lat = lastKnown.coords.latitude;
-          lng = lastKnown.coords.longitude;
-        } else {
-          const current = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.Low,
-          }).catch(() => null);
+        // Always request fresh GPS coordinates first so mock/updated locations take effect immediately
+        const current = await Promise.race([
+          Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+          }),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), GPS_TIMEOUT_MS)),
+        ]).catch(() => null);
 
-          if (current) {
-            lat = current.coords.latitude;
-            lng = current.coords.longitude;
+        if (current) {
+          lat = current.coords.latitude;
+          lng = current.coords.longitude;
+        } else {
+          const lastKnown = await Location.getLastKnownPositionAsync().catch(() => null);
+          if (lastKnown) {
+            lat = lastKnown.coords.latitude;
+            lng = lastKnown.coords.longitude;
           }
         }
 
-        try {
-          const geocoded = await Location.reverseGeocodeAsync({
-            latitude: lat,
-            longitude: lng,
-          });
-          if (geocoded && geocoded.length > 0) {
-            const first = geocoded[0];
-            name = first.city || first.subregion || first.region || 'Nearby Area';
+        if (lat !== null && lng !== null) {
+          try {
+            const geocoded = await Location.reverseGeocodeAsync({
+              latitude: lat,
+              longitude: lng,
+            });
+            if (geocoded && geocoded.length > 0) {
+              const first = geocoded[0];
+              name = first.city || first.subregion || first.region || 'Current Location';
+            }
+          } catch {
+            name = 'Current Location';
           }
-        } catch {
-          name = 'Current Location';
+        } else {
+          name = 'Location Unavailable';
         }
       } else {
         setPermissionDenied(true);
-        name = 'Jakarta Pusat (Default)';
+        return { lat: null, lng: null, name: 'Location Off', denied: true };
       }
     } catch (locErr) {
-      console.warn('[useGymList] GPS reading failed, falling back to default:', locErr);
-      name = 'Jakarta Pusat';
+      console.warn('[useGymList] GPS reading failed:', locErr);
+      return { lat: null, lng: null, name: 'Location Unavailable' };
     }
 
     return { lat, lng, name };
@@ -78,13 +90,29 @@ export function useGymList() {
 
   const fetchLiveGyms = useCallback(async () => {
     try {
-      const { lat, lng, name } = await resolveCoordinates();
+      setErrorMessage(null);
+      const { lat, lng, name, denied } = await resolveCoordinates();
       setLocationName(name);
 
-      const liveGyms = await fetchNearbyGyms(lat, lng, 8000);
+      if (lat === null || lng === null) {
+        setGyms([]);
+        setErrorMessage(
+          denied
+            ? 'Location permission is required to find gyms near you.'
+            : 'Unable to determine your GPS location. Please enable GPS and try again.'
+        );
+        return;
+      }
+
+      const liveGyms = await fetchNearbyGyms(lat, lng, DEFAULT_RADIUS_METERS);
       setGyms(liveGyms);
+      if (name === 'Current Location' && liveGyms[0]?.locality) {
+        setLocationName(liveGyms[0].locality);
+      }
     } catch (error) {
       console.error('[useGymList] Error loading gyms:', error);
+      setGyms([]);
+      setErrorMessage(error instanceof Error ? error.message : 'Failed to load nearby gyms.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -96,15 +124,36 @@ export function useGymList() {
 
     const init = async () => {
       try {
-        const { lat, lng, name } = await resolveCoordinates();
-        const liveGyms = await fetchNearbyGyms(lat, lng, 8000);
+        setErrorMessage(null);
+        const { lat, lng, name, denied } = await resolveCoordinates();
+
+        if (lat === null || lng === null) {
+          if (!ignore) {
+            setLocationName(name);
+            setGyms([]);
+            setErrorMessage(
+              denied
+                ? 'Location permission is required to find gyms near you.'
+                : 'Unable to determine your GPS location. Please enable GPS and try again.'
+            );
+          }
+          return;
+        }
+
+        const liveGyms = await fetchNearbyGyms(lat, lng, DEFAULT_RADIUS_METERS);
 
         if (!ignore) {
-          setLocationName(name);
+          setLocationName(
+            name === 'Current Location' && liveGyms[0]?.locality ? liveGyms[0].locality : name
+          );
           setGyms(liveGyms);
         }
       } catch (err) {
         console.error('[useGymList] Init error:', err);
+        if (!ignore) {
+          setGyms([]);
+          setErrorMessage(err instanceof Error ? err.message : 'Failed to load nearby gyms.');
+        }
       } finally {
         if (!ignore) {
           setLoading(false);
@@ -156,13 +205,9 @@ export function useGymList() {
           const num = parseFloat(g.distance);
           return !isNaN(num) && num < 3.0;
         });
-      } else if (selectedFilter === 'Open Now') {
-        list = list.filter((g) => g.isOpenNow !== false);
-      } else if (selectedFilter === 'Free Weights') {
+      } else if (selectedFilter === 'Fitness Center') {
         list = list.filter((g) =>
-          g.tags.some((t) =>
-            ['free weights', 'powerlifting', 'olympic lifting', 'monolift'].includes(t.toLowerCase())
-          )
+          g.tags.some((t) => t.toLowerCase() === 'fitness center')
         );
       }
     }
@@ -183,6 +228,7 @@ export function useGymList() {
     filterChips: GYM_FILTER_CHIPS,
     locationName,
     permissionDenied,
+    errorMessage,
     refreshGyms: fetchLiveGyms,
   };
 }

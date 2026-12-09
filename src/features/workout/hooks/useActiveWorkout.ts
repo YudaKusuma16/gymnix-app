@@ -8,8 +8,11 @@ import { workoutService } from '../services/workoutService';
 import { exerciseService } from '@/features/exercises/services/exerciseService';
 import { settingsService } from '@/features/settings/services/settingsService';
 import {
+  cancelRestTimerNotification,
   dismissActiveWorkoutNotification,
   ensureWorkoutNotificationPermissions,
+  scheduleRestTimerNotification,
+  showRestTimerFinishedNotification,
 } from '../utils/workoutNotifications';
 
 export function useActiveWorkout() {
@@ -68,6 +71,16 @@ export function useActiveWorkout() {
     exerciseName: string;
     id: number;
   } | null>(null);
+  const restRemainingRef = useRef<Record<string, number>>({});
+
+  const updateRestRemaining = useCallback(
+    (updater: (prev: Record<string, number>) => Record<string, number>) => {
+      const next = updater(restRemainingRef.current);
+      restRemainingRef.current = next;
+      setExerciseRestRemaining(next);
+    },
+    []
+  );
   const hapticCuesRef = useRef<boolean>(
     settingsService.getCachedSettingsSync()?.hapticCues ?? true
   );
@@ -254,44 +267,49 @@ export function useActiveWorkout() {
   useEffect(() => {
     if (!hasActiveRestCountdown) return;
     const interval = setInterval(() => {
+      const prev = restRemainingRef.current;
+      let changed = false;
+      const next: Record<string, number> = {};
       const finishedKeys: string[] = [];
 
-      setExerciseRestRemaining((prev) => {
-        let changed = false;
-        const next: Record<string, number> = {};
-        for (const [key, sec] of Object.entries(prev)) {
-          if (sec > 1) {
-            next[key] = sec - 1;
-            changed = true;
-          } else if (sec === 1) {
-            next[key] = 0;
-            changed = true;
-            finishedKeys.push(key);
-          } else {
-            next[key] = 0;
-          }
+      for (const [key, sec] of Object.entries(prev)) {
+        if (sec > 1) {
+          next[key] = sec - 1;
+          changed = true;
+        } else if (sec === 1) {
+          next[key] = 0;
+          changed = true;
+          finishedKeys.push(key);
+        } else {
+          next[key] = 0;
         }
-        return changed ? next : prev;
-      });
+      }
+
+      if (changed) {
+        restRemainingRef.current = next;
+        setExerciseRestRemaining(next);
+      }
 
       if (finishedKeys.length > 0) {
+        const lastFinishedKey = finishedKeys[finishedKeys.length - 1];
+        const resolvedName =
+          lastFinishedKey === 'primary' ? currentExerciseName : lastFinishedKey;
         const isHapticEnabled =
-          settingsService.getCachedSettingsSync()?.hapticCues ??
-          hapticCuesRef.current;
+          settingsService.getCachedSettingsSync()?.hapticCues ?? hapticCuesRef.current;
 
         if (isHapticEnabled) {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           Vibration.vibrate([0, 350, 150, 350]);
-          const lastFinishedKey = finishedKeys[finishedKeys.length - 1];
-          const resolvedName =
-            lastFinishedKey === 'primary'
-              ? currentExerciseName
-              : lastFinishedKey;
-          setRestFinishedNotification({
-            exerciseName: resolvedName,
-            id: Date.now(),
-          });
         }
+
+        setRestFinishedNotification({
+          exerciseName: resolvedName,
+          id: Date.now(),
+        });
+
+        cancelRestTimerNotification(lastFinishedKey)
+          .then(() => showRestTimerFinishedNotification(resolvedName))
+          .catch(() => {});
       }
     }, 1000);
     return () => clearInterval(interval);
@@ -352,11 +370,18 @@ export function useActiveWorkout() {
     if (targetState) {
       const configuredDuration = exerciseRestDurations[exerciseKey];
       if (configuredDuration && configuredDuration > 0) {
-        setExerciseRestRemaining((prev) => ({
+        updateRestRemaining((prev) => ({
           ...prev,
           [exerciseKey]: configuredDuration,
         }));
         setActiveRestExerciseKey(exerciseKey);
+        const resolvedName =
+          exerciseKey === 'primary' ? currentExerciseName : exerciseKey;
+        scheduleRestTimerNotification(
+          exerciseKey,
+          resolvedName,
+          configuredDuration
+        ).catch(() => {});
       }
     }
   };
@@ -483,31 +508,38 @@ export function useActiveWorkout() {
       [exerciseKey]: normalized,
     }));
     if (!normalized) {
-      setExerciseRestRemaining((prev) => ({
+      updateRestRemaining((prev) => ({
         ...prev,
         [exerciseKey]: 0,
       }));
+      cancelRestTimerNotification(exerciseKey).catch(() => {});
     }
   };
 
   const skipExerciseRest = (exerciseKey: string) => {
     Haptics.selectionAsync();
-    setExerciseRestRemaining((prev) => ({
+    updateRestRemaining((prev) => ({
       ...prev,
       [exerciseKey]: 0,
     }));
     setActiveRestExerciseKey((prev) => (prev === exerciseKey ? null : prev));
+    cancelRestTimerNotification(exerciseKey).catch(() => {});
   };
 
   const adjustExerciseRest = (exerciseKey: string, deltaSeconds: number) => {
     Haptics.selectionAsync();
-    setExerciseRestRemaining((prev) => {
-      const nextVal = Math.max(0, (prev[exerciseKey] ?? 0) + deltaSeconds);
-      return {
-        ...prev,
-        [exerciseKey]: nextVal,
-      };
-    });
+    const nextVal = Math.max(0, (restRemainingRef.current[exerciseKey] ?? 0) + deltaSeconds);
+    if (nextVal === 0) {
+      cancelRestTimerNotification(exerciseKey).catch(() => {});
+    } else {
+      const resolvedName =
+        exerciseKey === 'primary' ? currentExerciseName : exerciseKey;
+      scheduleRestTimerNotification(exerciseKey, resolvedName, nextVal).catch(() => {});
+    }
+    updateRestRemaining((prev) => ({
+      ...prev,
+      [exerciseKey]: nextVal,
+    }));
   };
 
   const toggleSessionPause = () => {
@@ -585,7 +617,8 @@ export function useActiveWorkout() {
       });
       setIsTimerStarted(false);
       setIsSessionPaused(false);
-      setExerciseRestRemaining({});
+      updateRestRemaining(() => ({}));
+      cancelRestTimerNotification().catch(() => {});
       dismissActiveWorkoutNotification().catch(() => {});
       router.replace('/(tabs)/workout');
     };
@@ -601,7 +634,8 @@ export function useActiveWorkout() {
       await workoutService.cancelSession(sessionId);
       setIsTimerStarted(false);
       setIsSessionPaused(false);
-      setExerciseRestRemaining({});
+      updateRestRemaining(() => ({}));
+      cancelRestTimerNotification().catch(() => {});
       dismissActiveWorkoutNotification().catch(() => {});
       router.back();
     };
