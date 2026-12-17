@@ -1,8 +1,54 @@
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-};
+function getCorsHeaders(req: Request): Record<string, string> {
+  const allowedRaw = Deno.env.get('ALLOWED_ORIGINS')?.trim();
+  const origin = req.headers.get('origin') || '';
+  let allowOrigin = '*';
+  if (allowedRaw) {
+    const allowed = allowedRaw.split(',').map((o) => o.trim()).filter(Boolean);
+    allowOrigin = allowed.includes(origin) ? origin : allowed[0] || '';
+  }
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  };
+}
+
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const POST_RATE_LIMIT_MAX = 25;
+const GET_RATE_LIMIT_MAX = 60;
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function checkRateLimit(req: Request, maxRequests: number): { allowed: boolean; retryAfterSec: number } {
+  const forwarded = req.headers.get('x-forwarded-for') || '';
+  const ip =
+    req.headers.get('cf-connecting-ip') ||
+    forwarded.split(',')[0]?.trim() ||
+    'unknown';
+  const bucketKey = `${req.method}:${ip}`;
+  const now = Date.now();
+
+  if (rateBuckets.size > 500) {
+    for (const [k, v] of rateBuckets.entries()) {
+      if (v.resetAt <= now) rateBuckets.delete(k);
+    }
+  }
+
+  const entry = rateBuckets.get(bucketKey);
+  if (!entry || entry.resetAt <= now) {
+    rateBuckets.set(bucketKey, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  if (entry.count >= maxRequests) {
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)),
+    };
+  }
+
+  entry.count += 1;
+  return { allowed: true, retryAfterSec: 0 };
+}
 
 const GEOAPIFY_PLACES_URL = 'https://api.geoapify.com/v2/places';
 const GEOAPIFY_GEOCODE_SEARCH_URL = 'https://api.geoapify.com/v1/geocode/search';
@@ -324,8 +370,23 @@ async function fetchRouteMatrix(
 }
 
 Deno.serve(async (req) => {
+  const corsHeaders = getCorsHeaders(req);
+
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
+  }
+
+  const maxLimit = req.method === 'GET' ? GET_RATE_LIMIT_MAX : POST_RATE_LIMIT_MAX;
+  const limit = checkRateLimit(req, maxLimit);
+  if (!limit.allowed) {
+    return new Response(JSON.stringify({ error: 'Too many requests. Please try again shortly.' }), {
+      status: 429,
+      headers: {
+        ...corsHeaders,
+        'Content-Type': 'application/json',
+        'Retry-After': String(limit.retryAfterSec),
+      },
+    });
   }
 
   // Proxy Geoapify Static Map API on GET so GEOAPIFY_API_KEY never leaks to client
@@ -383,9 +444,23 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { latitude, longitude, radiusMeters = 25000 } = await req.json();
-    if (typeof latitude !== 'number' || typeof longitude !== 'number') {
-      return new Response(JSON.stringify({ error: 'latitude and longitude are required' }), {
+    const body = await req.json();
+    const latitude = body?.latitude;
+    const longitude = body?.longitude;
+    const rawRadius = typeof body?.radiusMeters === 'number' ? body.radiusMeters : 25000;
+    const radiusMeters = Math.min(25000, Math.max(500, Math.round(rawRadius)));
+
+    if (
+      typeof latitude !== 'number' ||
+      typeof longitude !== 'number' ||
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      return new Response(JSON.stringify({ error: 'Valid latitude and longitude are required' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });

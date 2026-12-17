@@ -54,6 +54,7 @@ describe('aiChatService', () => {
       'ai-chat',
       expect.objectContaining({
         body: expect.objectContaining({
+          dbContext: 'USER PROFILE CONTEXT',
           temperature: 0.5,
           contents: [{ role: 'user', parts: [{ text: 'Give me a push workout' }] }],
         }),
