@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Gymnix",
-    "slug": "Gymnix",
+    "slug": "gymnix",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -61,8 +61,9 @@
         }
       },
       "eas": {
-        "projectId": "cc86174f-408b-43c5-b894-7f0e1eb6664a"
+        "projectId": "02e36cd3-e680-4a3e-9c19-0c3024ac6d97"
       }
-    }
+    },
+    "owner": "yudakus"
   }
 }
